@@ -168,7 +168,8 @@ transcripción traducida:
 
 Puedes publicar tu propia copia de Cursoteca en **tu cuenta de Cloudflare** (gratis para uso personal) y ver tus
 cursos en el celular como una app: «Mis clases» por curso y módulo, cada clase con su resumen, tareas, capítulos,
-transcripción con buscador, preguntas y capturas. Los minutos de los videos de YouTube abren el video en ese punto.
+transcripción con buscador, capturas y **«Pregúntale»** para hacerle preguntas a la clase desde el celular
+(lo que preguntes ahí aparece también en el chat de la extensión). Los minutos de los videos de YouTube abren el video en ese punto.
 
 - Tus datos quedan en **tu** cuenta de Cloudflare (Workers + base de datos D1), no en un servidor ajeno.
 - Se entra con **una clave secreta** que solo tú conoces. La dirección `*.workers.dev` queda desactivada.
@@ -199,6 +200,13 @@ npx wrangler d1 create cursoteca
    npx wrangler secret put CURSOTECA_TOKEN < .clave-cursoteca.txt
    ```
    Abre `cloud/.clave-cursoteca.txt` para copiar la clave. Ese archivo no se sube a GitHub.
+4. Para «Pregúntale» en el celular, guarda tu clave de Gemini (la misma de la extensión) como secreto
+   y pégala cuando te la pida:
+   ```powershell
+   npx wrangler secret put LLM_KEY
+   ```
+   Usa Gemini por defecto. Para otro servicio, añade en `wrangler.toml` una sección `[vars]` con
+   `LLM_PROVIDER` (`openai`, `anthropic`, `groq`…) y, si quieres, `LLM_MODEL` y `NOTES_LANG` (idioma de las respuestas).
 
 ### Conectarla
 

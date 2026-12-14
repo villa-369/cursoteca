@@ -1,7 +1,7 @@
 // Service worker: abre el panel, coordina la captura, guarda las clases y genera el resumen.
 // Puede reiniciarse en cualquier momento: el estado de la sesión vive en chrome.storage.session.
 import { DEFAULT_SETTINGS, summarizeLesson } from "./ai.js";
-import { cloudEnabled, pushLesson, removeLesson, framesSignature } from "./cloud.js";
+import { cloudEnabled, pushLesson, removeLesson, framesSignature, newAsks, asksToMessages } from "./cloud.js";
 import { lessonKey, hashKey, mergeChunk, covered, courseHint, cleanPlacement, suggestPlacement, displayTitle, cleanTitle, moduleOrderOf } from "./core.js";
 
 const FRAME_EVERY_MS = 90 * 1000;
@@ -13,7 +13,8 @@ const BLACK_THRESHOLD = 8;      // brillo medio (0-255) por debajo del cual la c
 const START_TIMEOUT_MS = 5000;
 const FRAME_LOCK_MS = 3000;     // si el marco del reproductor deja de informar, se acepta otro
 const MAX_CHUNK_ERRORS = 5;
-const SYNC_DELAY_MS = 4000;     // espera a que terminen los cambios seguidos antes de subir a la nube
+const SYNC_DELAY_MS = 4000;
+const PULL_MIN_GAP_MS = 30000; // al abrir una clase, recoger preguntas de la web como mucho cada 30 s     // espera a que terminen los cambios seguidos antes de subir a la nube
 
 // ---------- abrir el panel al pulsar el icono ----------
 // El clic también concede activeTab, que tabCapture.getMediaStreamId exige para esa pestaña.
@@ -104,13 +105,25 @@ function syncLesson(key, { force = false } = {}) {
     const frames = store[fid(key)] || [];
     const state = store.cloudState || {};
     const sig = framesSignature(frames);
+    const asksDone = state[id]?.asks || 0;
+    let res;
     try {
-      await pushLesson(settings, lesson, { frames: force || state[id]?.frames !== sig ? frames : undefined, done: store["done:" + id] });
+      res = await pushLesson(settings, lesson, {
+        frames: force || state[id]?.frames !== sig ? frames : undefined, done: store["done:" + id], asksDone,
+      });
     } catch (e) {
       await setCloudStatus({ ok: false, error: e.message });
       throw e;
     }
-    await chrome.storage.local.set({ cloudState: { ...state, [id]: { at: Date.now(), frames: sig } } });
+    // Preguntas hechas en el celular: se suman al chat de la clase y se suben en la próxima sincronización.
+    const fresh = newAsks(res.asks, asksDone);
+    if (fresh.length) {
+      await updateLesson(key, (l) => l && { ...l, chat: [...(l.chat || []), ...asksToMessages(fresh)].slice(-40) });
+    }
+    const { cloudState: latest = {} } = await chrome.storage.local.get("cloudState");
+    await chrome.storage.local.set({
+      cloudState: { ...latest, [id]: { at: Date.now(), frames: sig, asks: fresh.length ? fresh.at(-1).n : asksDone } },
+    });
     await setCloudStatus({ ok: true, error: null });
     return true;
   });
@@ -520,6 +533,12 @@ const panelHandlers = {
     unsyncLesson(msg.key);
   },
   "cloud-sync-all": () => syncAll(),
+  // Al abrir una clase en el panel: trae las preguntas hechas en el celular.
+  "cloud-pull": async (msg) => {
+    const { cloudState = {} } = await chrome.storage.local.get("cloudState");
+    if (Date.now() - (cloudState[hashKey(msg.key)]?.at || 0) < PULL_MIN_GAP_MS) return { ok: true, skipped: true };
+    return { ok: true, synced: await syncLesson(msg.key).catch(() => false) };
+  },
 };
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {

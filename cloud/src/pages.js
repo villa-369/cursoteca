@@ -101,6 +101,13 @@ function tsFor(lesson) {
     : (t, label) => `<span class="ts">${label}</span>`;
 }
 
+// Mensajes del chat «Pregúntale»; en las respuestas, los minutos se vuelven enlaces.
+export function chatHtml(lesson, msgs) {
+  const ts = tsFor(lesson);
+  return msgs.map((m) =>
+    `<div class="msg ${m.role === "user" ? "user" : "assistant"}">${m.role === "user" ? esc(m.text) : linkTimes(esc(m.text), ts)}</div>`).join("");
+}
+
 export function lessonPage(id, lesson, frameTimes) {
   const ts = tsFor(lesson);
   const place = lesson.course
@@ -114,8 +121,8 @@ export function lessonPage(id, lesson, frameTimes) {
     : "";
   const transcript = (lesson.transcript || []).map((s) =>
     `<div class="seg" data-text="${esc(s.text.toLowerCase())}">${ts(s.start, fmt(s.start))}<span>${esc(s.text)}</span></div>`).join("");
-  const chat = (lesson.chat || []).map((m) =>
-    `<div class="msg ${m.role === "user" ? "user" : "assistant"}">${m.role === "user" ? esc(m.text) : linkTimes(esc(m.text), ts)}</div>`).join("");
+  const chat = chatHtml(lesson, lesson.chat || []);
+  const canAsk = !!lesson.transcript?.length;
   const body = `
   <div class="lesson-head">
     <div class="host">${esc(lesson.host || "")}${lesson.duration ? ` · ${fmt(lesson.duration)}` : ""}</div>
@@ -125,12 +132,17 @@ export function lessonPage(id, lesson, frameTimes) {
   </div>
   <nav class="tabs"><a class="tab active" href="#resumen" data-tab="resumen">Resumen</a>
     <a class="tab" href="#transcripcion" data-tab="transcripcion">Transcripción</a>
-    ${chat ? `<a class="tab" href="#preguntas" data-tab="preguntas">Preguntas</a>` : ""}</nav>
+    ${canAsk || chat ? `<a class="tab" href="#preguntas" data-tab="preguntas">Pregúntale</a>` : ""}</nav>
   <section class="tab-body" id="resumen">${summary}${shots}</section>
   <section class="tab-body" id="transcripcion" hidden>
     ${transcript ? `<input class="input" id="tq" type="search" placeholder="Buscar en la transcripción…"><div class="segs">${transcript}</div>`
       : `<p class="muted">Sin transcripción.</p>`}</section>
-  ${chat ? `<section class="tab-body" id="preguntas" hidden><div class="chat-log">${chat}</div></section>` : ""}`;
+  ${canAsk || chat ? `<section class="tab-body" id="preguntas" hidden>
+    <div class="chat-log" id="chatLog">${chat || `<p class="muted">Pregunta lo que no te quedó claro: “Explícame de nuevo el paso 3”, “¿En qué minuto habla de precios?”</p>`}</div>
+    ${canAsk ? `<form class="ask-form" id="askForm" data-id="${esc(id)}">
+      <textarea class="input" id="askInput" rows="2" maxlength="1000" placeholder="Pregúntale a la clase…" required></textarea>
+      <button class="btn primary" type="submit">Preguntar</button></form>` : ""}
+  </section>` : ""}`;
   return layout(`${displayTitle(lesson)} · Cursoteca`, body, { back: true, script: LESSON_JS });
 }
 
@@ -142,6 +154,33 @@ function show(name) {
 }
 tabs.forEach((t) => t.addEventListener("click", (e) => { e.preventDefault(); show(t.dataset.tab); history.replaceState(null, "", "#" + t.dataset.tab); }));
 if (location.hash && document.getElementById(location.hash.slice(1))) show(location.hash.slice(1));
+const askForm = document.getElementById("askForm");
+if (askForm) askForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const input = document.getElementById("askInput"), log = document.getElementById("chatLog");
+  const question = input.value.trim();
+  if (!question) return;
+  const btn = askForm.querySelector("button");
+  btn.disabled = true; input.value = "";
+  log.querySelector("p.muted")?.remove();
+  const mine = document.createElement("div"); mine.className = "msg user"; mine.textContent = question;
+  const wait = document.createElement("div"); wait.className = "msg assistant pending"; wait.textContent = "Pensando…";
+  log.append(mine, wait); wait.scrollIntoView({ block: "end", behavior: "smooth" });
+  try {
+    const r = await fetch("/api/lessons/" + askForm.dataset.id + "/ask", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question }) });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) { location.href = "/entrar"; return; }
+    if (!j.ok) throw new Error(j.error || "No se pudo preguntar.");
+    mine.remove(); wait.outerHTML = j.html;
+  } catch (err) {
+    wait.classList.remove("pending"); wait.textContent = "⚠️ " + err.message;
+    if (!input.value) input.value = question;
+  } finally {
+    btn.disabled = false;
+    log.lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }
+});
 const tq = document.getElementById("tq");
 if (tq) tq.addEventListener("input", () => {
   const q = tq.value.trim().toLowerCase();

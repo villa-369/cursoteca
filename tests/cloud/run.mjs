@@ -1,6 +1,7 @@
 // Prueba de la nube de Cursoteca: levanta el Worker en local (wrangler dev, D1 local) y prueba la API y las páginas.
 // Uso: npm run test:cloud
 import { spawn, execFileSync } from "node:child_process";
+import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
@@ -26,8 +27,23 @@ async function step(name, fn) {
 }
 
 console.log("\nCursoteca — prueba de la nube (Worker + D1 en local)\n");
+
+// IA simulada (compatible con OpenAI) para «Pregúntale»: guarda lo que recibe y responde con un minuto.
+const aiCalls = [];
+const ai = http.createServer((req, res) => {
+  let raw = "";
+  req.on("data", (d) => (raw += d));
+  req.on("end", () => {
+    aiCalls.push({ url: req.url, auth: req.headers.authorization, body: raw ? JSON.parse(raw) : null });
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content: `Respuesta ${aiCalls.length}: lo explica en [01:05].` } }] }));
+  });
+});
+await new Promise((r) => ai.listen(0, "127.0.0.1", r));
+const AI_BASE = `http://127.0.0.1:${ai.address().port}`;
 execFileSync(...wr(["d1", "migrations", "apply", "cursoteca", "--local"], { stdio: "ignore", env: { ...process.env, CI: "1" } }));
-const [cmd, args, opts] = wr(["dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--var", `CURSOTECA_TOKEN:${KEY}`, "--show-interactive-dev-session=false"]);
+const [cmd, args, opts] = wr(["dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--var", `CURSOTECA_TOKEN:${KEY}`,
+  "--var", "LLM_KEY:clave-ia", "--var", `LLM_BASE:${AI_BASE}`, "--var", "LLM_MODEL:modelo-prueba", "--show-interactive-dev-session=false"]);
 const dev = spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
 let log = "";
 dev.stdout.on("data", (d) => (log += d)); dev.stderr.on("data", (d) => (log += d));
@@ -113,6 +129,49 @@ try {
     assert.equal((await req("/manifest.webmanifest")).status, 200);
   });
 
+  await step("Pregúntale en la web: responde con la IA, guarda la pregunta y la devuelve a la extensión", async () => {
+    const askApi = (body, headers = { Cookie: cookie }) => req("/api/lessons/abc123/ask", {
+      method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    assert.equal((await askApi({ question: "x" }, {})).status, 401);
+    assert.equal((await askApi({ question: "   " })).status, 400);
+    const r = await askApi({ question: "¿Cuándo habla del <precio>?" });
+    const j = await r.json();
+    assert.equal(r.status, 200, JSON.stringify(j));
+    assert.equal(j.answer, "Respuesta 1: lo explica en [01:05].");
+    assert.match(j.html, /<div class="msg user">¿Cuándo habla del &lt;precio&gt;\?<\/div>/);
+    assert.match(j.html, /href="https:\/\/www\.youtube\.com\/watch\?v=abcdefghijk&t=65s">01:05<\/a>/);
+    const sent = aiCalls.at(-1);
+    assert.equal(sent.url, "/chat/completions");
+    assert.equal(sent.auth, "Bearer clave-ia");
+    assert.equal(sent.body.model, "modelo-prueba");
+    const prompt = sent.body.messages[1].content;
+    assert.match(prompt, /Bienvenidos a la clase/);
+    assert.match(prompt, /Alumno: ¿Cuándo\?/, "incluye el chat que vino de la extensión");
+
+    // La segunda pregunta lleva la primera como historia, y la página muestra ambas.
+    await askApi({ question: "¿Y después?" });
+    assert.match(aiCalls.at(-1).body.messages[1].content, /Alumno: ¿Cuándo habla del <precio>\?/);
+    const page = await (await req("/c/abc123", { headers: { Cookie: cookie } })).text();
+    assert.match(page, /Pregúntale/);
+    assert.match(page, /id="askForm"/);
+    assert.match(page, /Respuesta 2: lo explica en/);
+
+    // La extensión sube la clase: recibe las preguntas de la web; al confirmar que las sumó, la nube las borra.
+    const put = (body) => req("/api/lessons/abc123", { method: "PUT", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const first = await (await put({ lesson })).json();
+    assert.deepEqual(first.asks.map((x) => x.q), ["¿Cuándo habla del <precio>?", "¿Y después?"]);
+    const last = first.asks.at(-1).n;
+    const merged = { ...lesson, chat: [...lesson.chat, ...first.asks.flatMap((x) => [{ role: "user", text: x.q }, { role: "assistant", text: x.a }])] };
+    const second = await (await put({ lesson: merged, asksDone: last })).json();
+    assert.deepEqual(second.asks, []);
+    const again = await (await req("/c/abc123", { headers: { Cookie: cookie } })).text();
+    assert.equal(again.split("Respuesta 2: lo explica").length, 2, "sin preguntas repetidas");
+    // Lección sin transcripción: no se puede preguntar.
+    await put({ lesson: { ...merged, transcript: [] } });
+    assert.equal((await askApi({ question: "¿algo?" })).status, 400);
+    await put({ lesson: merged });
+  });
+
   await step("se ve bien en un celular (capturas en tests/e2e/screenshots/celular-*.png)", async () => {
     const shots = path.join(HERE, "..", "e2e", "screenshots");
     fs.mkdirSync(shots, { recursive: true });
@@ -132,6 +191,13 @@ try {
     await page.fill("#tq", "precio");
     assert.equal(await page.locator(".seg:not([hidden])").count(), 1);
     await page.screenshot({ path: path.join(shots, "celular-transcripcion.png") });
+    await page.click('[data-tab="preguntas"]');
+    await page.fill("#askInput", "¿Qué tarea deja?");
+    await page.click('#askForm button[type="submit"]');
+    await page.waitForFunction(() => /Respuesta \d+/.test(document.querySelector("#chatLog").lastElementChild.textContent));
+    assert.equal(await page.locator("#chatLog .msg.user").last().textContent(), "¿Qué tarea deja?");
+    assert.equal(await page.locator("#chatLog .msg.pending").count(), 0);
+    await page.screenshot({ path: path.join(shots, "celular-preguntale.png") });
     await browser.close();
   });
 
@@ -147,6 +213,7 @@ try {
   /* el detalle ya se imprimió */
 } finally {
   dev.kill();
+  ai.close();
 }
 const failed = results.filter((r) => !r).length;
 console.log(`\n${results.length - failed} pasos correctos, ${failed} fallidos.`);

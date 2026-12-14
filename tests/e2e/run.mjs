@@ -494,6 +494,18 @@ try {
     const auto = await waitFor(() => puts(l1).find((c) => c.body.lesson.order === 5), { timeout: 15000, what: "subida automática" });
     assert.equal("frames" in auto.body, false);
 
+    // Una pregunta hecha en el celular llega al chat de la clase en la extensión, y se confirma a la nube.
+    cloudCalls.asks[hashKey(l1.key)] = [{ n: 3, q: "¿Qué dijo del cierre?", a: "Lo explica en [00:10]." }];
+    await panel.click("#placeBtn");
+    await panel.fill("#pOrder", "6");
+    await panel.click('#placeForm button[type="submit"]');
+    await waitFor(async () => ((await lessonFor("leccion-1")).chat || []).some((m) => m.text === "¿Qué dijo del cierre?"),
+      { timeout: 15000, what: "pregunta del celular en el chat" });
+    const confirm = await waitFor(() => puts(l1).find((c) => c.body.asksDone === 3), { timeout: 15000, what: "confirmación a la nube" });
+    assert.equal(confirm.body.lesson.chat.filter((m) => m.text === "¿Qué dijo del cierre?").length, 1);
+    await panel.click('.tab[data-tab="ask"]');
+    await waitFor(async () => /Qué dijo del cierre/.test(await panel.textContent("#chatLog")), { what: "chat del panel" });
+
     await panel.click("#navLibrary");
     await panel.click('#library li[data-key*="leccion-2"]');
     await panel.waitForSelector("#viewLesson:not([hidden]) #result:not([hidden])");

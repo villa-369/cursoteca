@@ -39,8 +39,11 @@ export const pingCloud = (s) => call(s, "/api/ping");
 export const framesSignature = (frames = []) => (frames.length ? `${frames.length}:${frames.at(-1).t}` : "0");
 
 // Sube la clase (con sus tareas marcadas). frames: lista completa, o undefined para no tocar las de la nube.
-export function pushLesson(s, lesson, { frames, done } = {}) {
+// asksDone: la última pregunta hecha en la web que ya está en lesson.chat (la nube la borra de su lista).
+// Responde { ok, asks: [{ n, q, a }] }: las preguntas de la web que el chat de la extensión aún no tiene.
+export function pushLesson(s, lesson, { frames, done, asksDone } = {}) {
   const body = { lesson: { ...lesson, done: done || {} } };
+  if (asksDone) body.asksDone = asksDone;
   if (frames) body.frames = spread(frames, CLOUD_FRAMES).map(({ t, dataUrl }) => ({ t, dataUrl }));
   return call(s, `/api/lessons/${hashKey(lesson.key)}`, {
     method: "PUT",
@@ -48,5 +51,9 @@ export function pushLesson(s, lesson, { frames, done } = {}) {
     body: JSON.stringify(body),
   });
 }
+
+// Preguntas de la web que faltan en el chat local (las que llegan después de la última recogida).
+export const newAsks = (asks = [], asksDone = 0) => asks.filter((x) => x.n > asksDone);
+export const asksToMessages = (asks) => asks.flatMap((x) => [{ role: "user", text: x.q }, { role: "assistant", text: x.a }]);
 
 export const removeLesson = (s, key) => call(s, `/api/lessons/${hashKey(key)}`, { method: "DELETE" });

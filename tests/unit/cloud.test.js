@@ -1,7 +1,7 @@
 // Tests de la sincronización con la nube (extension/cloud.js) con fetch simulado.
 import { test, describe, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { cloudEnabled, validCloudUrl, pingCloud, pushLesson, removeLesson, framesSignature, CLOUD_FRAMES } from "../../extension/cloud.js";
+import { cloudEnabled, validCloudUrl, pingCloud, pushLesson, removeLesson, framesSignature, CLOUD_FRAMES, newAsks, asksToMessages } from "../../extension/cloud.js";
 import { hashKey } from "../../extension/core.js";
 
 const s = { cloudUrl: "https://cursoteca.ejemplo.com/", cloudToken: " clave " };
@@ -60,5 +60,17 @@ describe("nube", () => {
     assert.match(calls[0].url, new RegExp(`/api/lessons/${hashKey("https://x.com/a")}$`));
     assert.equal(framesSignature([]), "0");
     assert.notEqual(framesSignature([{ t: 1 }]), framesSignature([{ t: 1 }, { t: 90 }]));
+  });
+
+  test("preguntas del celular: manda asksDone y solo suma las nuevas, como pares pregunta/respuesta", async () => {
+    const calls = capture();
+    await pushLesson(s, { key: "k" }, { asksDone: 7 });
+    assert.equal(JSON.parse(calls[0].init.body).asksDone, 7);
+    await pushLesson(s, { key: "k" });
+    assert.equal("asksDone" in JSON.parse(calls[1].init.body), false);
+    const asks = [{ n: 7, q: "vieja", a: "x" }, { n: 9, q: "¿Y esto?", a: "En [01:05]." }];
+    assert.deepEqual(newAsks(asks, 7).map((x) => x.n), [9]);
+    assert.deepEqual(newAsks(undefined, 0), []);
+    assert.deepEqual(asksToMessages(newAsks(asks, 7)), [{ role: "user", text: "¿Y esto?" }, { role: "assistant", text: "En [01:05]." }]);
   });
 });

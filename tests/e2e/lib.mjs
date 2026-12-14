@@ -31,6 +31,7 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".webm": "video/webm", ".js
 // Servidor estático con soporte de Range (necesario para poder saltar en el video).
 // Nube simulada en /cloud/api/* (misma API que cloud/src/index.js); guarda cada petición en cloudCalls.
 export const CLOUD_KEY = "clave-e2e";
+// cloudCalls.asks[id]: preguntas hechas «en el celular» que la nube devuelve al subir esa clase.
 function fakeCloud(req, res, url, cloudCalls) {
   let raw = "";
   req.on("data", (d) => (raw += d));
@@ -40,13 +41,19 @@ function fakeCloud(req, res, url, cloudCalls) {
     const pathName = url.slice("/cloud".length);
     cloudCalls.push({ method: req.method, path: pathName, body: raw ? JSON.parse(raw) : null });
     if (pathName === "/api/ping") return reply(200, { ok: true, lessons: 0 });
+    const id = pathName.split("/")[3];
+    if (req.method === "PUT") {
+      const done = JSON.parse(raw).asksDone || 0;
+      cloudCalls.asks[id] = (cloudCalls.asks[id] || []).filter((x) => x.n > done);
+      return reply(200, { ok: true, asks: cloudCalls.asks[id] });
+    }
     return reply(200, { ok: true });
   });
 }
 
 export function startServer() {
   const roots = { "/media/": path.join(WORK, "media"), "/": path.join(HERE, "site") };
-  const cloudCalls = [];
+  const cloudCalls = Object.assign([], { asks: {} });
   const server = http.createServer((req, res) => {
     const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
     if (url.startsWith("/cloud/")) return fakeCloud(req, res, url, cloudCalls);

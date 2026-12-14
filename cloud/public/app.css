@@ -30,3 +30,8 @@ h1 { font-size: 19px; }
 .shots img { width: 100%; border-radius: 8px; border: 1px solid var(--line); display: block; }
 .shots figcaption { text-align: center; font-size: 12px; }
 .foot { text-align: center; margin-top: 24px; }
+.chat-log { display: flex; flex-direction: column; gap: 8px; }
+.ask-form { display: flex; gap: 8px; align-items: flex-end; margin-top: 12px; position: sticky; bottom: 0;
+  padding: 10px 0 max(10px, env(safe-area-inset-bottom)); background: var(--bg); }
+.ask-form textarea { flex: 1; resize: none; }
+.msg.pending { opacity: .7; }

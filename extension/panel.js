@@ -47,7 +47,11 @@ async function refreshTab() {
   await loadAll();
 }
 
-function resetRenderCache() { lastSummaryJson = ""; lastTranscriptLen = -1; lastChatLen = -1; $("#tSearch").value = ""; $("#placeForm").hidden = true; }
+function resetRenderCache() {
+  lastSummaryJson = ""; lastTranscriptLen = -1; lastChatLen = -1; $("#tSearch").value = ""; $("#placeForm").hidden = true;
+  // Si la nube está activa, trae las preguntas hechas en el celular para esta clase.
+  if (viewKey && settings?.cloudUrl) send({ type: "cloud-pull", key: viewKey }).catch(() => {});
+}
 
 // Las capturas pesan varios MB: solo se vuelven a leer cuando cambian o cambia la clase.
 let framesKey = null, framesDirty = true;
