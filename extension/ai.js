@@ -20,6 +20,9 @@ export const DEFAULT_SETTINGS = {
   autoSummary: true,
   fromStart: true,
   speed: 1.5,
+  cloudUrl: "",      // «Cursoteca en la nube» (opcional): dirección de tu Worker en Cloudflare
+  cloudToken: "",
+  cloudSync: true,   // subir cada clase sola cuando termina o cambia
 };
 
 export const STT_PRESETS = {

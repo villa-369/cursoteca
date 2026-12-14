@@ -175,6 +175,18 @@
       <label class="check"><input type="checkbox" name="screenshots" /> Tomar capturas de la pantalla de la clase para entender lo que se muestra (slides, código…)</label>
       <label class="check"><input type="checkbox" name="autoSummary" /> Generar el resumen automáticamente al terminar el video</label>
 
+      <h2>Nube (opcional)</h2>
+      <p class="hint">Para ver tus clases en el celular: despliega tu propia Cursoteca en Cloudflare (gratis; ver el README)
+        y escribe aquí su dirección y su clave. Sin esto, todo se queda solo en este navegador.</p>
+      <label>Dirección <input class="input" name="cloudUrl" type="url" placeholder="https://cursoteca.tudominio.com" autocomplete="off" /></label>
+      <label>Clave <input class="input" name="cloudToken" type="password" autocomplete="off" /></label>
+      <label class="check"><input type="checkbox" name="cloudSync" /> Subir cada clase sola cuando termina o cuando la cambias</label>
+      <div class="row">
+        <button class="btn" type="button" id="cloudTest">Probar la nube</button>
+        <button class="btn" type="button" id="cloudAll">Subir todas mis clases</button>
+      </div>
+      <p class="hint" id="cloudStatus"></p>
+
       <div class="row">
         <button class="btn primary grow" type="submit">Guardar</button>
         <button class="btn" type="button" id="testBtn">Probar claves</button>

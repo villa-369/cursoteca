@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
-import { WORK, SHOTS, VIDEO_SECONDS, ensureTestVideo, startServer, buildTestExtension, waitFor } from "./lib.mjs";
+import { WORK, SHOTS, VIDEO_SECONDS, CLOUD_KEY, ensureTestVideo, startServer, buildTestExtension, waitFor } from "./lib.mjs";
+import { hashKey } from "../../extension/core.js";
 
 const results = [];
 async function step(name, fn) {
@@ -23,7 +24,7 @@ async function step(name, fn) {
 fs.mkdirSync(SHOTS, { recursive: true });
 ensureTestVideo();
 const extPath = buildTestExtension();
-const { server, origin } = await startServer();
+const { server, origin, cloudCalls } = await startServer();
 const userDataDir = path.join(WORK, "profile");
 fs.rmSync(userDataDir, { recursive: true, force: true });
 
@@ -458,12 +459,53 @@ try {
     await panel.waitForSelector("#viewLesson:not([hidden]) #result:not([hidden])");
   });
 
+  await step("Nube: probar la conexión, subir todas las clases y subir sola al cambiar una", async () => {
+    await panel.click("#navSettings");
+    await panel.fill('input[name="cloudUrl"]', `${origin}/cloud/`);
+    await panel.fill('input[name="cloudToken"]', "mala");
+    await panel.click("#cloudTest");
+    await waitFor(async () => /clave de la nube no es correcta/.test(await panel.textContent("#cloudStatus")), { what: "aviso de clave mala" });
+    await panel.fill('input[name="cloudToken"]', CLOUD_KEY);
+    await panel.click("#cloudTest");
+    await waitFor(async () => /Conectado\. Tu nube tiene 0 clases/.test(await panel.textContent("#cloudStatus")), { what: "conexión con la nube" });
+    await panel.click("#cloudAll");
+    await waitFor(async () => /2 clases subidas/.test(await panel.textContent("#cloudStatus")), { timeout: 20000, what: "subir todas las clases" });
+    await shot("17-nube");
+    const { settings } = await storage("settings");
+    assert.equal(settings.cloudUrl, `${origin}/cloud`);
+
+    const l1 = await lessonFor("leccion-1"), l2 = await lessonFor("leccion-2");
+    const puts = (l) => cloudCalls.filter((c) => c.method === "PUT" && c.path === `/api/lessons/${hashKey(l.key)}`);
+    const [p1] = puts(l1), [p2] = puts(l2);
+    assert.ok(p1 && p2, JSON.stringify(cloudCalls.map((c) => c.method + " " + c.path)));
+    assert.equal(p1.body.lesson.course, "Curso de prueba");
+    assert.equal(p1.body.lesson.moduleOrder, 2);
+    assert.ok(p1.body.frames.length >= 1 && p1.body.frames[0].dataUrl.startsWith("data:image/jpeg"), "capturas de la lección 1");
+    assert.equal(p2.body.lesson.customTitle, "Precio sin regateo");
+    assert.ok(p1.body.lesson.done && typeof p1.body.lesson.done === "object");
+
+    // Al cambiar una clase se sube sola, sin volver a mandar capturas que no cambiaron.
+    await panel.click("#navLibrary");
+    await panel.click('#library li[data-key*="leccion-1"]');
+    await panel.waitForSelector("#viewLesson:not([hidden]) #placeBtn:not([hidden])");
+    await panel.click("#placeBtn");
+    await panel.fill("#pOrder", "5");
+    await panel.click('#placeForm button[type="submit"]');
+    const auto = await waitFor(() => puts(l1).find((c) => c.body.lesson.order === 5), { timeout: 15000, what: "subida automática" });
+    assert.equal("frames" in auto.body, false);
+
+    await panel.click("#navLibrary");
+    await panel.click('#library li[data-key*="leccion-2"]');
+    await panel.waitForSelector("#viewLesson:not([hidden]) #result:not([hidden])");
+  });
+
   await step("borrar una clase la quita de «Mis clases»", async () => {
     panel.once("dialog", (d) => d.accept());
     await panel.click("#deleteBtn");
     await waitFor(async () => !(await lessonFor("leccion-2")), { what: "lección 2 borrada" });
     const { index } = await storage("index");
     assert.equal(index.length, 1);
+    await waitFor(() => cloudCalls.some((c) => c.method === "DELETE"), { what: "clase borrada también de la nube" });
   });
 } catch {
   /* el detalle ya se imprimió */

@@ -1,0 +1,32 @@
+/* Ajustes de la web del celular sobre panel.css (el mismo diseño que el panel de la extensión). */
+:root { font-size: 15px; }
+body { padding-bottom: env(safe-area-inset-bottom); }
+.view { max-width: 760px; margin: 0 auto; padding: 14px; }
+.top { padding: 10px 14px; padding-top: max(10px, env(safe-area-inset-top)); }
+.top a { text-decoration: none; color: inherit; }
+.brand img { width: 22px; height: 22px; }
+.back { margin-right: auto; }
+h1 { font-size: 19px; }
+.input { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; font: inherit; background: var(--panel); }
+.btn { padding: 10px 14px; font-size: 15px; }
+.btn.block { width: 100%; margin-top: 10px; }
+.login { max-width: 420px; margin: 40px auto; }
+.login h1 { margin-bottom: 6px; }
+.course > summary { list-style: none; }
+.course > summary::-webkit-details-marker { display: none; }
+.course > summary::before { content: "▸"; color: var(--muted); width: 14px; display: inline-block; }
+.course[open] > summary::before { content: "▾"; }
+.library a { display: block; color: inherit; text-decoration: none; }
+.library li { padding: 12px; }
+.library .t { font-size: 15px; }
+.placement { color: var(--muted); margin-top: 4px; }
+.tabs { top: 49px; margin: 8px -14px 0; padding: 0 10px; }
+.tab { text-decoration: none; padding: 12px 12px; }
+.tab-body { font-size: 15px; }
+.seg { grid-template-columns: 54px 1fr; padding: 6px; }
+.segs { margin-top: 10px; }
+.shots { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.shots figure { margin: 0; }
+.shots img { width: 100%; border-radius: 8px; border: 1px solid var(--line); display: block; }
+.shots figcaption { text-align: center; font-size: 12px; }
+.foot { text-align: center; margin-top: 24px; }

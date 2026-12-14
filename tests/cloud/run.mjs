@@ -1,0 +1,153 @@
+// Prueba de la nube de Cursoteca: levanta el Worker en local (wrangler dev, D1 local) y prueba la API y las páginas.
+// Uso: npm run test:cloud
+import { spawn, execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const CLOUD = path.join(HERE, "..", "..", "cloud");
+const WORK = path.join(HERE, ".work");
+const CONFIG = path.join(CLOUD, "wrangler.example.toml");
+const PORT = 8799;
+const KEY = "clave-de-prueba-123";
+const BASE = `http://127.0.0.1:${PORT}`;
+const WRANGLER = path.join(HERE, "..", "..", "node_modules", "wrangler", "bin", "wrangler.js");
+
+fs.rmSync(WORK, { recursive: true, force: true });
+const wr = (args, opts = {}) => [process.execPath, [WRANGLER, ...args, "-c", CONFIG, "--persist-to", WORK], { cwd: CLOUD, ...opts }];
+
+const results = [];
+async function step(name, fn) {
+  try { await fn(); results.push(true); console.log(`  ✔ ${name}`); }
+  catch (e) { results.push(false); console.log(`  ✖ ${name}\n    ${e.stack}`); throw e; }
+}
+
+console.log("\nCursoteca — prueba de la nube (Worker + D1 en local)\n");
+execFileSync(...wr(["d1", "migrations", "apply", "cursoteca", "--local"], { stdio: "ignore", env: { ...process.env, CI: "1" } }));
+const [cmd, args, opts] = wr(["dev", "--local", "--port", String(PORT), "--ip", "127.0.0.1", "--var", `CURSOTECA_TOKEN:${KEY}`, "--show-interactive-dev-session=false"]);
+const dev = spawn(cmd, args, { ...opts, stdio: ["ignore", "pipe", "pipe"] });
+let log = "";
+dev.stdout.on("data", (d) => (log += d)); dev.stderr.on("data", (d) => (log += d));
+
+const auth = { Authorization: `Bearer ${KEY}` };
+const req = (p, init = {}) => fetch(BASE + p, { redirect: "manual", ...init });
+const JPEG = "data:image/jpeg;base64," + Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).toString("base64");
+const lesson = {
+  key: "https://youtube.com/watch?v=abcdefghijk", url: "https://www.youtube.com/watch?v=abcdefghijk&list=PL1",
+  title: "Pestaña", customTitle: "Precio sin regateo", host: "youtube.com", status: "done", duration: 600, updatedAt: 1765700000000,
+  course: "Meta <Ads>", module: "Fundamentos", moduleOrder: 1, order: 2,
+  transcript: [{ start: 0, end: 4, text: "Bienvenidos a la clase." }, { start: 65, end: 70, text: "Ahora el precio." }],
+  summary: { title: "IA", tldr: "Cómo presentar el precio [01:05].", summary: "### Tema\n- punto **clave**", key_concepts: [], steps: [],
+    action_items: [{ task: "Practicar el anclaje", timestamp: 65 }], resources: [], quotes: [], chapters: [{ start: 65, title: "Precio", summary: "" }],
+    review_questions: [], screen_notes: "" },
+  chat: [{ role: "user", text: "¿Cuándo?" }, { role: "assistant", text: "Al final [01:05]." }],
+  done: { 0: true },
+};
+
+try {
+  for (let i = 0; i < 120; i++) {
+    try { await fetch(BASE + "/entrar"); break; } catch { await new Promise((r) => setTimeout(r, 500)); }
+    if (i === 119) throw new Error("wrangler dev no arrancó:\n" + log);
+  }
+
+  await step("sin clave: la API responde 401 y las páginas mandan a /entrar", async () => {
+    assert.equal((await req("/api/ping")).status, 401);
+    assert.equal((await req("/api/ping", { headers: { Authorization: "Bearer otra" } })).status, 401);
+    const r = await req("/");
+    assert.equal(r.status, 303);
+    assert.equal(r.headers.get("location"), "/entrar");
+    assert.equal((await req("/c/abc")).status, 303);
+  });
+
+  await step("con clave: ping, subir una clase con capturas y validar entradas", async () => {
+    assert.deepEqual(await (await req("/api/ping", { headers: auth })).json(), { ok: true, lessons: 0 });
+    const put = (id, body) => req(`/api/lessons/${id}`, { method: "PUT", headers: { ...auth, "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    assert.equal((await put("abc123", { lesson, frames: [{ t: 14, dataUrl: JPEG }, { t: 99, dataUrl: "javascript:alert(1)" }] })).status, 200);
+    assert.equal((await put("../x", { lesson })).status, 404);
+    assert.equal((await put("abc123", { nada: 1 })).status, 400);
+    assert.deepEqual(await (await req("/api/ping", { headers: auth })).json(), { ok: true, lessons: 1 });
+  });
+
+  let cookie;
+  await step("entrar en el celular: clave mala avisa, clave buena deja una cookie HttpOnly", async () => {
+    const bad = await req("/entrar", { method: "POST", body: new URLSearchParams({ clave: "mala" }) });
+    assert.equal(bad.status, 401);
+    assert.match(await bad.text(), /Clave incorrecta/);
+    const ok = await req("/entrar", { method: "POST", body: new URLSearchParams({ clave: KEY }) });
+    assert.equal(ok.status, 303);
+    const set = ok.headers.get("set-cookie");
+    assert.match(set, /HttpOnly/);
+    assert.match(set, /SameSite=Lax/);
+    cookie = set.split(";")[0];
+  });
+
+  await step("«Mis clases» en HTML: curso, módulo numerado, clase y texto escapado", async () => {
+    const page = await (await req("/", { headers: { Cookie: cookie } })).text();
+    assert.match(page, /<link rel="manifest"/);
+    assert.match(page, /Meta &lt;Ads&gt;/);
+    assert.ok(!page.includes("Meta <Ads>"));
+    assert.match(page, /Módulo 1 · Fundamentos/);
+    assert.match(page, /<span class="num">2\.<\/span>Precio sin regateo/);
+    assert.match(page, /href="\/c\/abc123"/);
+  });
+
+  await step("la clase en HTML: resumen, minutos que abren YouTube, tareas, transcripción, chat y capturas", async () => {
+    const page = await (await req("/c/abc123", { headers: { Cookie: cookie } })).text();
+    assert.match(page, /<h1>Precio sin regateo<\/h1>/);
+    assert.match(page, /Meta &lt;Ads&gt; › Módulo 1 · Fundamentos › Clase 2/);
+    assert.match(page, /<h4>Tema<\/h4>/);
+    assert.match(page, /<b>clave<\/b>/);
+    assert.match(page, /href="https:\/\/www\.youtube\.com\/watch\?v=abcdefghijk&t=65s">01:05<\/a>/);
+    assert.match(page, /<li class="done"><input type="checkbox" disabled data-i="0" checked/);
+    assert.match(page, /Bienvenidos a la clase\./);
+    assert.match(page, /class="msg assistant">Al final <a class="ts"/);
+    assert.match(page, /src="\/f\/abc123\/0"/);
+    assert.ok(!page.includes("/f/abc123/1"), "una captura que no es imagen se descarta");
+    const img = await req("/f/abc123/0", { headers: { Cookie: cookie } });
+    assert.equal(img.headers.get("content-type"), "image/jpeg");
+    assert.equal((await img.arrayBuffer()).byteLength, 9);
+    assert.equal((await req("/panel.css")).headers.get("content-type"), "text/css; charset=utf-8");
+    assert.equal((await req("/manifest.webmanifest")).status, 200);
+  });
+
+  await step("se ve bien en un celular (capturas en tests/e2e/screenshots/celular-*.png)", async () => {
+    const shots = path.join(HERE, "..", "e2e", "screenshots");
+    fs.mkdirSync(shots, { recursive: true });
+    const browser = await chromium.launch({ channel: "chromium" });
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    await page.goto(BASE + "/entrar");
+    await page.screenshot({ path: path.join(shots, "celular-entrar.png") });
+    await page.fill('input[name="clave"]', KEY);
+    await page.click('button[type="submit"]');
+    await page.waitForSelector("details.course");
+    await page.screenshot({ path: path.join(shots, "celular-mis-clases.png") });
+    await page.click('a[href="/c/abc123"]');
+    await page.waitForSelector(".tldr");
+    await page.screenshot({ path: path.join(shots, "celular-clase.png"), fullPage: true });
+    await page.click('[data-tab="transcripcion"]');
+    assert.equal(await page.isVisible("#resumen"), false);
+    await page.fill("#tq", "precio");
+    assert.equal(await page.locator(".seg:not([hidden])").count(), 1);
+    await page.screenshot({ path: path.join(shots, "celular-transcripcion.png") });
+    await browser.close();
+  });
+
+  await step("borrar la clase la quita de la nube", async () => {
+    assert.equal((await req("/api/lessons/abc123", { method: "DELETE", headers: auth })).status, 200);
+    assert.equal((await req("/c/abc123", { headers: { Cookie: cookie } })).status, 404);
+    assert.equal((await req("/f/abc123/0", { headers: { Cookie: cookie } })).status, 404);
+    assert.match(await (await req("/", { headers: { Cookie: cookie } })).text(), /Todavía no hay clases/);
+    const out = await req("/salir", { headers: { Cookie: cookie } });
+    assert.match(out.headers.get("set-cookie"), /Max-Age=0/);
+  });
+} catch {
+  /* el detalle ya se imprimió */
+} finally {
+  dev.kill();
+}
+const failed = results.filter((r) => !r).length;
+console.log(`\n${results.length - failed} pasos correctos, ${failed} fallidos.`);
+process.exit(failed || !results.length ? 1 : 0);

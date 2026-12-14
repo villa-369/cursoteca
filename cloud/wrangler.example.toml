@@ -1,0 +1,24 @@
+# Copia este archivo como wrangler.toml y cambia los dos valores marcados (ver README → «Tu Cursoteca en la nube»).
+name = "cursoteca"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false   # solo en tu dominio: sin dirección pública *.workers.dev
+
+# 1) Tu subdominio (el dominio debe estar en tu cuenta de Cloudflare).
+routes = [{ pattern = "cursoteca.ejemplo.com", custom_domain = true }]
+
+[assets]
+directory = "./public"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "cursoteca"
+# 2) El id que muestra «npx wrangler d1 create cursoteca».
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+# panel.css de la extensión se sirve tal cual en /panel.css
+[[rules]]
+type = "Text"
+globs = ["**/*.css"]
+fallthrough = true

@@ -1,6 +1,7 @@
 // Service worker: abre el panel, coordina la captura, guarda las clases y genera el resumen.
 // Puede reiniciarse en cualquier momento: el estado de la sesión vive en chrome.storage.session.
 import { DEFAULT_SETTINGS, summarizeLesson } from "./ai.js";
+import { cloudEnabled, pushLesson, removeLesson, framesSignature } from "./cloud.js";
 import { lessonKey, hashKey, mergeChunk, covered, courseHint, cleanPlacement, suggestPlacement, displayTitle, cleanTitle, moduleOrderOf } from "./core.js";
 
 const FRAME_EVERY_MS = 90 * 1000;
@@ -12,6 +13,7 @@ const BLACK_THRESHOLD = 8;      // brillo medio (0-255) por debajo del cual la c
 const START_TIMEOUT_MS = 5000;
 const FRAME_LOCK_MS = 3000;     // si el marco del reproductor deja de informar, se acepta otro
 const MAX_CHUNK_ERRORS = 5;
+const SYNC_DELAY_MS = 4000;     // espera a que terminen los cambios seguidos antes de subir a la nube
 
 // ---------- abrir el panel al pulsar el icono ----------
 // El clic también concede activeTab, que tabCapture.getMediaStreamId exige para esa pestaña.
@@ -53,6 +55,7 @@ function updateLesson(key, fn) {
     const saved = { ...res, updatedAt: Date.now() };
     await chrome.storage.local.set({ [lid(key)]: saved });
     await updateIndex(saved);
+    if (isSettled(saved.status)) scheduleSync(key);
     return saved;
   }).catch((e) => { console.error("Cursoteca: no se pudo guardar la clase", e); return null; });
 }
@@ -77,6 +80,76 @@ function removeFromIndex(key) {
     await chrome.storage.local.set({ index: index.filter((x) => x.key !== key) });
   });
 }
+
+// ---------- nube (opcional) ----------
+// Mientras se escucha o se resume, la clase cambia sin parar: se sube cuando queda quieta.
+const isSettled = (status) => !["capturing", "finishing", "summarizing"].includes(status);
+const syncTimers = new Map();
+function scheduleSync(key) {
+  clearTimeout(syncTimers.get(key));
+  syncTimers.set(key, setTimeout(() => { syncTimers.delete(key); syncLesson(key).catch(() => {}); }, SYNC_DELAY_MS));
+}
+
+const setCloudStatus = (patch) => chrome.storage.local.set({ cloudStatus: { at: Date.now(), ...patch } });
+
+// Sube una clase. force: aunque la subida automática esté desactivada, y con capturas.
+function syncLesson(key, { force = false } = {}) {
+  return serial("cloud", async () => {
+    const settings = await getSettings();
+    if (!cloudEnabled(settings) || (!settings.cloudSync && !force)) return false;
+    const lesson = await getLesson(key);
+    if (!lesson || !isSettled(lesson.status)) return false;
+    const id = hashKey(key);
+    const store = await chrome.storage.local.get([fid(key), "done:" + id, "cloudState"]);
+    const frames = store[fid(key)] || [];
+    const state = store.cloudState || {};
+    const sig = framesSignature(frames);
+    try {
+      await pushLesson(settings, lesson, { frames: force || state[id]?.frames !== sig ? frames : undefined, done: store["done:" + id] });
+    } catch (e) {
+      await setCloudStatus({ ok: false, error: e.message });
+      throw e;
+    }
+    await chrome.storage.local.set({ cloudState: { ...state, [id]: { at: Date.now(), frames: sig } } });
+    await setCloudStatus({ ok: true, error: null });
+    return true;
+  });
+}
+
+async function syncAll() {
+  const { index = [] } = await chrome.storage.local.get("index");
+  let sent = 0;
+  const failed = [];
+  for (const x of index) {
+    try { if (await syncLesson(x.key, { force: true })) sent++; } catch (e) { failed.push(e.message); }
+    if (failed.length >= 3) break; // si la nube falla, no insistir con todas
+  }
+  if (failed.length && !sent) throw new Error(failed[0]);
+  return { ok: true, sent, failed: failed.length };
+}
+
+async function unsyncLesson(key) {
+  const settings = await getSettings();
+  if (!cloudEnabled(settings)) return;
+  const id = hashKey(key);
+  try {
+    await removeLesson(settings, key);
+    const { cloudState = {} } = await chrome.storage.local.get("cloudState");
+    const { [id]: _gone, ...rest } = cloudState;
+    await chrome.storage.local.set({ cloudState: rest });
+  } catch (e) {
+    await setCloudStatus({ ok: false, error: `No se pudo borrar de la nube: ${e.message}` });
+  }
+}
+
+// Marcar tareas se guarda desde el panel (done:<hash>): también se sube.
+chrome.storage.onChanged.addListener(async (changes, area) => {
+  if (area !== "local") return;
+  const hashes = Object.keys(changes).filter((k) => k.startsWith("done:")).map((k) => k.slice(5));
+  if (!hashes.length) return;
+  const { index = [] } = await chrome.storage.local.get("index");
+  index.filter((x) => hashes.includes(hashKey(x.key))).forEach((x) => scheduleSync(x.key));
+});
 
 function newLesson(key, tab) {
   return {
@@ -443,7 +516,10 @@ const panelHandlers = {
     const id = hashKey(msg.key);
     await serial("lesson:" + msg.key, () => chrome.storage.local.remove(["lesson:" + id, "frames:" + id, "done:" + id]));
     await removeFromIndex(msg.key);
+    clearTimeout(syncTimers.get(msg.key));
+    unsyncLesson(msg.key);
   },
+  "cloud-sync-all": () => syncAll(),
 };
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {

@@ -4,12 +4,13 @@ import {
   groupLibrary, courseMarkdown, suggestPlacement, nextOrder, UNCLASSIFIED, displayTitle,
   moduleLabel, nextModuleOrder, moduleOrderOf,
 } from "./core.js";
+import { esc, linkTimes, mdToHtml, summaryHtml } from "./render.js";
+import { initCloudSettings, showLastCloudStatus } from "./panel-cloud.js";
+import { validCloudUrl } from "./cloud.js";
 import { DEFAULT_SETTINGS, STT_PRESETS, LLM_PRESETS, missingSettings, askLesson, complete, transcribeBlob } from "./ai.js";
 
 const $ = (s) => document.querySelector(s);
-const esc = (s = "") => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const linkTs = (html) => html.replace(/\[((?:\d{1,2}:)?\d{1,2}:\d{2})\]/g, (_, t) => `<a class="ts" data-t="${parseTs(t)}">${t}</a>`);
-const tsLink = (t) => (t == null ? "" : ` <a class="ts" data-t="${t}">${fmt(t)}</a>`);
+const linkTs = (html) => linkTimes(html);
 const lid = (key) => "lesson:" + hashKey(key);
 const fid = (key) => "frames:" + hashKey(key);
 const send = (msg) => chrome.runtime.sendMessage(msg);
@@ -21,27 +22,6 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 4000);
 }
 
-function md(text = "") {
-  const out = [];
-  let list = null;
-  const inline = (s) => s.replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
-  for (const raw of esc(text).split("\n")) {
-    const line = raw.trim();
-    const ul = line.match(/^[-*•]\s+(.*)/), ol = line.match(/^\d+[.)]\s+(.*)/);
-    if (ul || ol) {
-      const tag = ul ? "ul" : "ol";
-      if (list !== tag) { if (list) out.push(`</${list}>`); out.push(`<${tag}>`); list = tag; }
-      out.push(`<li>${inline((ul || ol)[1])}</li>`);
-      continue;
-    }
-    if (list) { out.push(`</${list}>`); list = null; }
-    if (!line) continue;
-    const h = line.match(/^#{1,6}\s+(.*)/);
-    out.push(h ? `<h4>${inline(h[1])}</h4>` : `<p>${inline(line)}</p>`);
-  }
-  if (list) out.push(`</${list}>`);
-  return linkTs(out.join(""));
-}
 
 // ---------------- estado ----------------
 let tab = null;          // pestaña activa
@@ -224,21 +204,7 @@ function renderSummary() {
       "Todavía no hay resumen. Pulsa “Generar resumen” cuando tengas la transcripción."}</p>${frameStrip}`;
     return;
   }
-  const done = doneTasks;
-  const list = (title, items) => items?.length ? `<h3>${title}</h3><ul>${items.map((i) => `<li>${linkTs(esc(i))}</li>`).join("")}</ul>` : "";
-  el.innerHTML = `
-    ${s.tldr ? `<div class="tldr">${linkTs(esc(s.tldr))}</div>` : ""}
-    ${s.summary ? `<h3>Resumen</h3><div class="md">${md(s.summary)}</div>` : ""}
-    ${s.key_concepts.length ? `<h3>Conceptos clave</h3>${s.key_concepts.map((c) => `<div class="concept"><b>${esc(c.concept)}</b>${linkTs(esc(c.explanation || ""))}</div>`).join("")}` : ""}
-    ${s.steps.length ? `<h3>Paso a paso</h3><ol>${s.steps.map((x) => `<li>${linkTs(esc(x))}</li>`).join("")}</ol>` : ""}
-    ${s.action_items.length ? `<h3>Tareas para ti</h3><ul class="tasks">${s.action_items.map((a, i) => `
-      <li class="${done[i] ? "done" : ""}"><input type="checkbox" data-i="${i}" ${done[i] ? "checked" : ""}/>
-      <span><span class="txt">${esc(a.task)}</span>${tsLink(a.timestamp)}</span></li>`).join("")}</ul>` : ""}
-    ${list("Recursos mencionados", s.resources)}
-    ${s.quotes.length ? `<h3>Frases destacadas</h3>${s.quotes.map((q) => `<div class="quote">“${esc(q.text)}”${tsLink(q.timestamp)}</div>`).join("")}` : ""}
-    ${s.chapters.length ? `<h3>Capítulos</h3>${s.chapters.map((c) => `<div class="chap"><a class="ts" data-t="${c.start}">${fmt(c.start)}</a><div><b>${esc(c.title)}</b><div class="muted">${esc(c.summary || "")}</div></div></div>`).join("")}` : ""}
-    ${s.review_questions.length ? `<h3>Preguntas de repaso</h3>${s.review_questions.map((q) => `<details class="qa"><summary>${esc(q.q)}</summary><p>${linkTs(esc(q.a))}</p></details>`).join("")}` : ""}
-    ${s.screen_notes ? `<h3>En pantalla</h3><div class="md">${md(s.screen_notes)}</div>` : ""}
+  el.innerHTML = `${summaryHtml(s, { done: doneTasks })}
     ${frameStrip}`;
 }
 
@@ -627,6 +593,7 @@ function fillSettings() {
   }
   updateHints();
   $("#testResult").textContent = "";
+  showLastCloudStatus(settings);
 }
 function readSettings() {
   const f = $("#settingsForm");
@@ -644,7 +611,7 @@ function readSettings() {
 }
 // Las URLs personalizadas (otro servidor de Whisper, Ollama remoto, OpenRouter…) necesitan permiso de acceso.
 async function requestCustomHosts(s) {
-  const origins = [s.sttBase, s.llmBase].filter(Boolean).map((u) => {
+  const origins = [s.sttBase, s.llmBase, s.cloudUrl].filter(Boolean).map((u) => {
     try { return new URL(u).origin + "/*"; } catch { return null; }
   }).filter(Boolean);
   if (!origins.length) return true;
@@ -656,12 +623,18 @@ $("#settingsForm").onsubmit = async (e) => {
   e.preventDefault();
   const next = readSettings();
   if (!(await requestCustomHosts(next))) toast("Sin permiso para la URL personalizada: puede que no funcione.");
-  settings = next;
-  await chrome.storage.local.set({ settings });
+  if (next.cloudUrl && !validCloudUrl(next.cloudUrl)) { toast("La dirección de la nube debe empezar por https://"); return; }
+  await saveSettings(next);
   toast("Ajustes guardados");
   showView("lesson");
   render();
 };
+async function saveSettings(next) {
+  settings = { ...next, cloudUrl: next.cloudUrl.replace(/\/+$/, "") };
+  await chrome.storage.local.set({ settings });
+}
+initCloudSettings({ readSettings, requestCustomHosts, saveSettings, send });
+
 $("#testBtn").onclick = async () => {
   const s = readSettings();
   const out = $("#testResult");

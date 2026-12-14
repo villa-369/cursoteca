@@ -1,3 +1,10 @@
 node_modules/
 tests/e2e/.work/
 tests/e2e/screenshots/
+
+# Cursoteca en la nube: configuración y datos propios
+cloud/wrangler.toml
+cloud/.wrangler/
+cloud/.dev.vars
+cloud/.clave-cursoteca.txt
+tests/cloud/.work/

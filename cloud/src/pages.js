@@ -1,0 +1,149 @@
+// Páginas HTML para el celular (se generan en el Worker, sin compilar nada).
+import { fmt, groupLibrary, moduleLabel, displayTitle, lessonKey, UNCLASSIFIED } from "../../extension/core.js";
+import { esc, linkTimes, summaryHtml } from "../../extension/render.js";
+
+const STATUS = { partial: "Incompleta", capturing: "Escuchando", finishing: "Terminando", summarizing: "Resumiendo", error: "Error" };
+
+function layout(title, body, { back = false, script = "" } = {}) {
+  return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#4f46e5"><meta name="robots" content="noindex">
+<title>${esc(title)}</title>
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon-192.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="apple-mobile-web-app-capable" content="yes">
+<link rel="stylesheet" href="/panel.css"><link rel="stylesheet" href="/app.css">
+</head><body>
+<header class="top">${back ? `<a class="icon-btn back" href="/">← Mis clases</a>` : ""}
+  <a class="brand" href="/"><img src="/icon-192.png" alt=""> Cursoteca</a></header>
+<main class="view">${body}</main>${script ? `<script>${script}</script>` : ""}</body></html>`;
+}
+
+export function loginPage(error = "") {
+  return layout("Cursoteca", `
+  <form class="card login" method="post" action="/entrar">
+    <h1>Entrar</h1>
+    <p class="muted">Escribe la clave de tu Cursoteca. Solo hace falta una vez en este dispositivo.</p>
+    ${error ? `<div class="banner error">${esc(error)}</div>` : ""}
+    <input class="input" type="password" name="clave" autocomplete="current-password" required autofocus>
+    <button class="btn primary block" type="submit">Entrar</button>
+  </form>`);
+}
+
+function lessonItem(x) {
+  const date = x.updatedAt ? new Date(x.updatedAt).toLocaleDateString("es", { dateStyle: "medium", timeZone: "UTC" }) : "";
+  return `<li><a href="/c/${esc(x.key)}" data-text="${esc(`${x.title} ${x.tldr} ${x.course} ${x.module}`.toLowerCase())}">
+    <div class="t">${x.order && x.course ? `<span class="num">${x.order}.</span>` : ""}${esc(x.title)}</div>
+    <div class="m">${esc(x.host || "")}${date ? ` · ${date}` : ""}${x.duration ? ` · ${fmt(x.duration)}` : ""}
+      ${STATUS[x.status] ? `<span class="badge ${x.status}">${STATUS[x.status]}</span>` : ""}</div>
+    ${x.tldr ? `<div class="d">${esc(x.tldr.replace(/\s*\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]/g, ""))}</div>` : ""}</a></li>`;
+}
+
+export function libraryPage(entries) {
+  const groups = groupLibrary(entries);
+  const courses = groups.filter((g) => g.course !== UNCLASSIFIED).length;
+  const body = !entries.length
+    ? `<div class="empty-state"><p><b>Todavía no hay clases.</b></p>
+       <p class="muted">En la extensión, ve a Ajustes → Nube y pulsa «Subir todas mis clases».</p></div>`
+    : `<input class="input" id="q" placeholder="Buscar en mis clases…" type="search">
+    <div class="row lib-tools"><select id="course" class="grow"><option value="">Todos los cursos (${courses})</option>
+      ${groups.map((g) => `<option value="${esc(g.course)}">${esc(g.course)} (${g.count})</option>`).join("")}</select>
+      <button class="mini" id="fold" type="button">▸ Plegar todo</button></div>
+    <div id="library">${groups.map((g) => `
+      <details class="course" open data-course="${esc(g.course)}"><summary class="course-h">
+        <span class="cname">${esc(g.course)}</span><span class="count">${g.count} ${g.count === 1 ? "clase" : "clases"}</span></summary>
+        ${g.modules.map((m) => `${g.course !== UNCLASSIFIED && m.module ? `<div class="module-h">${esc(moduleLabel(m.module, m.moduleOrder))}</div>` : ""}
+          <ul class="library">${m.lessons.map(lessonItem).join("")}</ul>`).join("")}
+      </details>`).join("")}</div>
+    <p class="muted small foot">Las clases se suben desde la extensión de Chrome. <a href="/salir">Salir</a></p>`;
+  return layout("Mis clases · Cursoteca", body, { script: LIBRARY_JS });
+}
+
+// Filtro por curso, búsqueda y plegado (se recuerda en este dispositivo).
+const LIBRARY_JS = `
+const $ = (s) => document.querySelector(s), all = (s) => [...document.querySelectorAll(s)];
+const saved = JSON.parse(localStorage.getItem("cursoteca") || "{}");
+const closed = new Set(saved.closed || []);
+const save = () => localStorage.setItem("cursoteca", JSON.stringify({ closed: [...closed], course: $("#course")?.value || "" }));
+function apply() {
+  const q = ($("#q")?.value || "").trim().toLowerCase(), c = $("#course")?.value || "";
+  for (const d of all("details.course")) {
+    const lis = [...d.querySelectorAll("li")];
+    lis.forEach((li) => { li.hidden = !!q && !li.firstElementChild.dataset.text.includes(q); });
+    d.hidden = (c && d.dataset.course !== c) || lis.every((li) => li.hidden);
+    d.querySelectorAll(".module-h").forEach((h) => {
+      const ul = h.nextElementSibling; h.hidden = [...ul.children].every((li) => li.hidden);
+    });
+    if (q) d.open = true;
+  }
+  const shown = all("details.course").filter((d) => !d.hidden);
+  if ($("#fold")) $("#fold").textContent = shown.length && shown.every((d) => !d.open) ? "▾ Desplegar todo" : "▸ Plegar todo";
+}
+if ($("#course")) {
+  $("#course").value = saved.course || "";
+  if ($("#course").value !== (saved.course || "")) $("#course").value = "";
+  all("details.course").forEach((d) => { d.open = !closed.has(d.dataset.course);
+    d.addEventListener("toggle", () => { d.open ? closed.delete(d.dataset.course) : closed.add(d.dataset.course); save(); apply(); }); });
+  $("#q").addEventListener("input", apply);
+  $("#course").addEventListener("change", () => { save(); apply(); });
+  $("#fold").addEventListener("click", () => {
+    const shown = all("details.course").filter((d) => !d.hidden), open = shown.some((d) => d.open);
+    shown.forEach((d) => { d.open = !open; });
+  });
+  apply();
+}`;
+
+// Minutos: en YouTube abren el video en ese segundo; en otras plataformas solo se muestran.
+function tsFor(lesson) {
+  const key = lessonKey(lesson.url || "");
+  const yt = key.match(/^https:\/\/youtube\.com\/watch\?v=([\w-]+)$/);
+  return yt
+    ? (t, label) => `<a class="ts" target="_blank" rel="noopener" href="https://www.youtube.com/watch?v=${yt[1]}&t=${Math.floor(t)}s">${label}</a>`
+    : (t, label) => `<span class="ts">${label}</span>`;
+}
+
+export function lessonPage(id, lesson, frameTimes) {
+  const ts = tsFor(lesson);
+  const place = lesson.course
+    ? [lesson.course, lesson.module && moduleLabel(lesson.module, lesson.moduleOrder), lesson.order ? `Clase ${lesson.order}` : ""].filter(Boolean).join(" › ")
+    : "";
+  const summary = lesson.summary
+    ? summaryHtml(lesson.summary, { ts, done: lesson.done || {} }).replace(/<input type="checkbox"/g, '<input type="checkbox" disabled')
+    : `<p class="muted">Esta clase todavía no tiene resumen.</p>`;
+  const shots = frameTimes.length
+    ? `<h3>Capturas</h3><div class="shots">${frameTimes.map((f) => `<figure><a href="/f/${id}/${f.n}" target="_blank"><img loading="lazy" src="/f/${id}/${f.n}" alt="Captura en ${fmt(f.t)}"></a><figcaption>${ts(f.t, fmt(f.t))}</figcaption></figure>`).join("")}</div>`
+    : "";
+  const transcript = (lesson.transcript || []).map((s) =>
+    `<div class="seg" data-text="${esc(s.text.toLowerCase())}">${ts(s.start, fmt(s.start))}<span>${esc(s.text)}</span></div>`).join("");
+  const chat = (lesson.chat || []).map((m) =>
+    `<div class="msg ${m.role === "user" ? "user" : "assistant"}">${m.role === "user" ? esc(m.text) : linkTimes(esc(m.text), ts)}</div>`).join("");
+  const body = `
+  <div class="lesson-head">
+    <div class="host">${esc(lesson.host || "")}${lesson.duration ? ` · ${fmt(lesson.duration)}` : ""}</div>
+    <h1>${esc(displayTitle(lesson))}</h1>
+    ${place ? `<div class="placement">📚 ${esc(place)}</div>` : ""}
+    ${lesson.url ? `<a class="link small" href="${esc(lesson.url)}" target="_blank" rel="noopener">Abrir la clase original ↗</a>` : ""}
+  </div>
+  <nav class="tabs"><a class="tab active" href="#resumen" data-tab="resumen">Resumen</a>
+    <a class="tab" href="#transcripcion" data-tab="transcripcion">Transcripción</a>
+    ${chat ? `<a class="tab" href="#preguntas" data-tab="preguntas">Preguntas</a>` : ""}</nav>
+  <section class="tab-body" id="resumen">${summary}${shots}</section>
+  <section class="tab-body" id="transcripcion" hidden>
+    ${transcript ? `<input class="input" id="tq" type="search" placeholder="Buscar en la transcripción…"><div class="segs">${transcript}</div>`
+      : `<p class="muted">Sin transcripción.</p>`}</section>
+  ${chat ? `<section class="tab-body" id="preguntas" hidden><div class="chat-log">${chat}</div></section>` : ""}`;
+  return layout(`${displayTitle(lesson)} · Cursoteca`, body, { back: true, script: LESSON_JS });
+}
+
+const LESSON_JS = `
+const tabs = [...document.querySelectorAll(".tab")];
+function show(name) {
+  tabs.forEach((t) => t.classList.toggle("active", t.dataset.tab === name));
+  document.querySelectorAll("section.tab-body").forEach((s) => { s.hidden = s.id !== name; });
+}
+tabs.forEach((t) => t.addEventListener("click", (e) => { e.preventDefault(); show(t.dataset.tab); history.replaceState(null, "", "#" + t.dataset.tab); }));
+if (location.hash && document.getElementById(location.hash.slice(1))) show(location.hash.slice(1));
+const tq = document.getElementById("tq");
+if (tq) tq.addEventListener("input", () => {
+  const q = tq.value.trim().toLowerCase();
+  document.querySelectorAll(".seg").forEach((s) => { s.hidden = !!q && !s.dataset.text.includes(q); });
+});`;

@@ -29,10 +29,27 @@ export function ensureTestVideo() {
 const TYPES = { ".html": "text/html; charset=utf-8", ".webm": "video/webm", ".js": "text/javascript" };
 
 // Servidor estático con soporte de Range (necesario para poder saltar en el video).
+// Nube simulada en /cloud/api/* (misma API que cloud/src/index.js); guarda cada petición en cloudCalls.
+export const CLOUD_KEY = "clave-e2e";
+function fakeCloud(req, res, url, cloudCalls) {
+  let raw = "";
+  req.on("data", (d) => (raw += d));
+  req.on("end", () => {
+    const reply = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
+    if (req.headers.authorization !== `Bearer ${CLOUD_KEY}`) return reply(401, { ok: false, error: "Clave incorrecta." });
+    const pathName = url.slice("/cloud".length);
+    cloudCalls.push({ method: req.method, path: pathName, body: raw ? JSON.parse(raw) : null });
+    if (pathName === "/api/ping") return reply(200, { ok: true, lessons: 0 });
+    return reply(200, { ok: true });
+  });
+}
+
 export function startServer() {
   const roots = { "/media/": path.join(WORK, "media"), "/": path.join(HERE, "site") };
+  const cloudCalls = [];
   const server = http.createServer((req, res) => {
     const url = decodeURIComponent(new URL(req.url, "http://x").pathname);
+    if (url.startsWith("/cloud/")) return fakeCloud(req, res, url, cloudCalls);
     const prefix = url.startsWith("/media/") ? "/media/" : "/";
     const file = path.join(roots[prefix], url.slice(prefix.length));
     if (!file.startsWith(roots[prefix]) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
@@ -50,7 +67,7 @@ export function startServer() {
     res.writeHead(200, { "Content-Type": type, "Content-Length": size, "Accept-Ranges": "bytes" });
     fs.createReadStream(file).pipe(res);
   });
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, origin: `http://127.0.0.1:${server.address().port}` })));
+  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve({ server, cloudCalls, origin: `http://127.0.0.1:${server.address().port}` })));
 }
 
 // Copia de la extensión con los simuladores de tabCapture y de las APIs de IA.

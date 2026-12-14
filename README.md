@@ -164,6 +164,53 @@ transcripción traducida:
 - Al volver a tus cursos en español, pon otra vez **Idioma de las clases: Español**. Con la casilla marcada y
   ambos idiomas iguales, no se traduce nada.
 
+## Tu Cursoteca en la nube (opcional): ver tus clases en el celular
+
+Puedes publicar tu propia copia de Cursoteca en **tu cuenta de Cloudflare** (gratis para uso personal) y ver tus
+cursos en el celular como una app: «Mis clases» por curso y módulo, cada clase con su resumen, tareas, capítulos,
+transcripción con buscador, preguntas y capturas. Los minutos de los videos de YouTube abren el video en ese punto.
+
+- Tus datos quedan en **tu** cuenta de Cloudflare (Workers + base de datos D1), no en un servidor ajeno.
+- Se entra con **una clave secreta** que solo tú conoces. La dirección `*.workers.dev` queda desactivada.
+- Es opcional: sin configurarla, Cursoteca sigue funcionando 100 % en tu navegador.
+
+### Publicarla (una vez, ~10 minutos)
+
+Necesitas una cuenta de Cloudflare con un dominio, y Node.js instalado.
+
+```powershell
+npm install
+cd cloud
+copy wrangler.example.toml wrangler.toml
+npx wrangler login
+npx wrangler d1 create cursoteca
+```
+
+1. En `cloud/wrangler.toml` cambia `cursoteca.ejemplo.com` por tu subdominio y pon el `database_id` que mostró
+   el último comando.
+2. Crea las tablas y publica:
+   ```powershell
+   npx wrangler d1 migrations apply cursoteca --remote
+   npx wrangler deploy
+   ```
+3. Crea tu clave (larga y aleatoria) y guárdala en Cloudflare como secreto:
+   ```powershell
+   node -e "require('fs').writeFileSync('.clave-cursoteca.txt', require('crypto').randomBytes(24).toString('base64url'))"
+   npx wrangler secret put CURSOTECA_TOKEN < .clave-cursoteca.txt
+   ```
+   Abre `cloud/.clave-cursoteca.txt` para copiar la clave. Ese archivo no se sube a GitHub.
+
+### Conectarla
+
+1. En la extensión, **Ajustes → Nube (opcional)**: escribe la dirección (`https://cursoteca.tudominio.com`)
+   y la clave, y pulsa **Probar la nube** y luego **Subir todas mis clases**.
+2. Desde entonces, cada clase se sube sola cuando termina o cuando la cambias (curso, título, tareas, chat).
+   Si la borras en la extensión, también se borra de la nube.
+3. En el celular abre tu dirección, escribe la clave una vez y usa **Agregar a pantalla de inicio**
+   (Chrome: menú ⋮; Safari: botón Compartir).
+
+Para actualizar la nube después de bajar una versión nueva: `npm run cloud:deploy`.
+
 ## Cómo funciona
 
 ```
@@ -191,6 +238,9 @@ Icono → panel.html ⇄ sw.js (service worker: coordina, guarda, capturas, resu
 | `extension/ai.js` | Transcripción y resumen (Groq, Gemini, NVIDIA, OpenAI, Claude, Ollama), prompts y reintentos. Las clases de más de ~150.000 caracteres se resumen por partes |
 | `extension/core.js` | Lógica pura y probada: tiempos, clave de la lección, cobertura, unión de tramos, filtro de frases inventadas, Markdown y normalización del JSON |
 | `extension/panel.*` | Interfaz del panel lateral: Clase, Mis clases y Ajustes |
+| `extension/render.js` | HTML de los apuntes, compartido por el panel y la web del celular |
+| `extension/cloud.js`, `panel-cloud.js` | Sincronización opcional con tu nube y su sección en Ajustes |
+| `cloud/` | Cursoteca en la nube: Worker de Cloudflare con API, base de datos D1 y páginas para el celular |
 
 ### Datos guardados
 
@@ -210,6 +260,7 @@ npm install
 npx playwright install chromium
 npm test            # tests unitarios de core.js y ai.js (Node)
 npm run test:e2e    # prueba de extremo a extremo con Playwright (necesita ffmpeg en el PATH)
+npm run test:cloud  # la nube en local (wrangler dev + D1 local): API, acceso con clave y páginas del celular
 ```
 
 La prueba de extremo a extremo:

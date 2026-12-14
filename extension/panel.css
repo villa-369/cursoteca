@@ -158,6 +158,8 @@ mark { background: #ffe58a; border-radius: 2px; }
 .settings details[open] { color: var(--ink); }
 .settings summary { cursor: pointer; margin-bottom: 8px; }
 
+#cloudStatus.ok { color: var(--ok); }
+#cloudStatus.bad { color: var(--danger); }
 .toast { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); background: var(--ink); color: #fff;
   padding: 8px 14px; border-radius: 9px; font-size: 12.5px; z-index: 9; max-width: 90%; }
 
