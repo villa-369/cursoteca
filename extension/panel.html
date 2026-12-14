@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cursoteca</title>
+  <link rel="stylesheet" href="panel.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><img src="icons/32.png" alt="" /> Cursoteca</div>
+    <nav>
+      <button class="icon-btn" id="navLesson" title="Clase actual">Clase</button>
+      <button class="icon-btn" id="navLibrary" title="Mis clases">Mis clases</button>
+      <button class="icon-btn" id="navSettings" title="Ajustes">Ajustes</button>
+    </nav>
+  </header>
+
+  <!-- ===== Clase actual ===== -->
+  <section id="viewLesson" class="view">
+    <div id="noLesson" class="empty-state" hidden>
+      <p><b>Abre una clase</b> de Hotmart, Skool u otra plataforma en esta pestaña.</p>
+      <p class="muted">Cursoteca escucha al profesor mientras el video se reproduce y arma tus apuntes.</p>
+    </div>
+
+    <div id="lessonBox" hidden>
+      <div class="lesson-head">
+        <div class="host" id="lHost"></div>
+        <h1><span id="lTitle"></span> <button class="link title-edit" id="titleBtn" title="Cambiar el título" hidden>✏️</button></h1>
+        <button class="link" id="openLesson" hidden>Abrir esta clase ↗</button>
+        <button class="link placement" id="placeBtn" hidden></button>
+      </div>
+
+      <!-- Curso, módulo y número de la clase -->
+      <form class="card place-form" id="placeForm" hidden autocomplete="off">
+        <label>Título de la clase <input class="input" id="pTitle" placeholder="Déjalo vacío para usar el automático" /></label>
+        <label>Curso <input class="input" id="pCourse" list="courseList" placeholder="Ej.: Meta Ads desde cero" /></label>
+        <div class="row">
+          <label class="num-field">Módulo nº <input class="input" id="pModOrder" type="number" min="1" step="1" /></label>
+          <label class="grow">Módulo <input class="input" id="pModule" list="moduleList" placeholder="opcional" /></label>
+          <label class="num-field">Clase nº <input class="input" id="pOrder" type="number" min="1" step="1" /></label>
+        </div>
+        <datalist id="courseList"></datalist><datalist id="moduleList"></datalist>
+        <div class="row">
+          <button class="btn primary" type="submit">Guardar</button>
+          <button class="btn" type="button" id="placeCancel">Cancelar</button>
+          <button class="link danger" type="button" id="placeClear">Quitar del curso</button>
+        </div>
+      </form>
+
+      <div class="banner warn" id="setupBanner" hidden>
+        Falta configurar <span id="setupMissing"></span>. <button class="link" id="goSettings">Ir a Ajustes</button>
+      </div>
+
+      <!-- Controles de captura -->
+      <div class="card" id="startBox" hidden>
+        <div class="row opts">
+          <label><input type="checkbox" id="optFromStart" /> <span id="fromLabel">Desde el inicio</span></label>
+          <label>Velocidad
+            <select id="optSpeed">
+              <option value="1">1×</option><option value="1.25">1,25×</option><option value="1.5">1,5×</option>
+              <option value="1.75">1,75×</option><option value="2">2×</option>
+            </select>
+          </label>
+        </div>
+        <div class="row opts opts-time">
+          <label for="optTime">o desde el minuto</label>
+          <input id="optTime" type="text" inputmode="numeric" placeholder="mm:ss" autocomplete="off" />
+        </div>
+        <button class="btn primary block" id="startBtn">▶ Transcribir esta clase</button>
+        <button class="btn block" id="summarizeNowBtn" hidden>Generar resumen con lo transcrito</button>
+        <p class="hint">Deja que el video se reproduzca: Cursoteca escucha solo el audio de esta pestaña (no tu micrófono).
+          A 1,5× tardas menos y la transcripción sigue siendo buena; a 2× puede perder palabras.</p>
+      </div>
+
+      <div class="card live" id="liveBox" hidden>
+        <div class="live-row">
+          <span class="dot" id="liveDot"></span>
+          <b id="liveText">Escuchando la clase</b>
+          <span class="muted" id="liveTime"></span>
+        </div>
+        <div class="cov" id="covBar" title="Partes de la clase ya escuchadas"></div>
+        <div class="small muted" id="covText"></div>
+        <div class="banner info" id="freeMode" hidden>No se encontró el reproductor: se transcribe con el reloj de la grabación y no podrás saltar a los minutos.</div>
+        <div class="row">
+          <button class="btn" id="pauseBtn">Pausar</button>
+          <button class="btn primary grow" id="stopBtn">■ Terminar y resumir</button>
+          <button class="btn ghost" id="cancelBtn" title="Detener sin resumir">Detener</button>
+        </div>
+      </div>
+
+      <div class="card" id="otherCapture" hidden>
+        Estás transcribiendo otra clase. <button class="link" id="gotoCapture">Ir a esa clase</button>
+      </div>
+
+      <div class="card busy" id="busyBox" hidden><span class="spinner"></span><span id="busyText"></span></div>
+      <div class="banner error" id="errorBox" hidden></div>
+      <div class="banner warn" id="chunkErrors" hidden></div>
+
+      <!-- Resultado -->
+      <div id="result" hidden>
+        <nav class="tabs">
+          <button class="tab active" data-tab="summary">Resumen</button>
+          <button class="tab" data-tab="transcript">Transcripción</button>
+          <button class="tab" data-tab="ask">Pregúntale</button>
+        </nav>
+        <div class="tab-body" id="tab-summary"></div>
+        <div class="tab-body" id="tab-transcript" hidden>
+          <div class="sticky">
+            <input class="input" id="tSearch" placeholder="Buscar en la transcripción…" />
+          </div>
+          <div id="transcript"></div>
+        </div>
+        <div class="tab-body" id="tab-ask" hidden>
+          <div id="chatLog" class="chat-log"></div>
+          <form id="askForm" class="row">
+            <input class="input grow" id="askInput" placeholder="¿Cómo se configura el pixel?" autocomplete="off" />
+            <button class="btn primary">Preguntar</button>
+          </form>
+        </div>
+        <footer class="actions">
+          <button class="btn" id="copyBtn">Copiar apuntes</button>
+          <button class="btn" id="exportBtn">Descargar .md</button>
+          <button class="btn" id="regenBtn">Regenerar resumen</button>
+          <button class="btn danger-ghost" id="deleteBtn">Borrar</button>
+        </footer>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Biblioteca ===== -->
+  <section id="viewLibrary" class="view" hidden>
+    <input class="input" id="libSearch" placeholder="Buscar en mis clases…" />
+    <div class="row lib-tools">
+      <select id="libCourse" class="grow" title="Ver solo un curso"></select>
+      <button class="mini" id="libFold" type="button"></button>
+    </div>
+    <div id="library"></div>
+  </section>
+
+  <!-- ===== Ajustes ===== -->
+  <section id="viewSettings" class="view" hidden>
+    <form id="settingsForm" class="settings">
+      <h2>Transcripción</h2>
+      <label>Servicio
+        <select name="sttProvider" id="sttProvider"></select>
+      </label>
+      <label>Clave de API <input class="input" name="sttKey" type="password" autocomplete="off" placeholder="gsk_… / AIza… / sk-…" /></label>
+      <p class="hint" id="sttHint"></p>
+      <details><summary>Avanzado</summary>
+        <label>Modelo <input class="input" name="sttModel" placeholder="" /></label>
+        <label>URL base <input class="input" name="sttBase" placeholder="" /></label>
+      </details>
+      <label>Idioma de las clases
+        <select name="language">
+          <option value="es">Español</option><option value="pt">Portugués</option><option value="en">Inglés</option>
+          <option value="">Detectar automáticamente</option>
+        </select>
+      </label>
+
+      <h2>Resumen (IA)</h2>
+      <label>Servicio
+        <select name="llmProvider" id="llmProvider"></select>
+      </label>
+      <label>Clave de API <input class="input" name="llmKey" type="password" autocomplete="off" placeholder="AIza… / nvapi-… / sk-ant-… / gsk_…" /></label>
+      <p class="hint" id="llmHint"></p>
+      <details><summary>Avanzado</summary>
+        <label>Modelo <input class="input" name="llmModel" placeholder="" /></label>
+        <label>URL base <input class="input" name="llmBase" placeholder="" /></label>
+      </details>
+      <label>Idioma de los apuntes <input class="input" name="summaryLang" /></label>
+
+      <h2>Opciones</h2>
+      <label class="check"><input type="checkbox" name="translate" /> Traducir la transcripción al idioma de los apuntes (para clases en otro idioma; elige arriba el idioma en que habla el profesor)</label>
+      <label class="check"><input type="checkbox" name="screenshots" /> Tomar capturas de la pantalla de la clase para entender lo que se muestra (slides, código…)</label>
+      <label class="check"><input type="checkbox" name="autoSummary" /> Generar el resumen automáticamente al terminar el video</label>
+
+      <div class="row">
+        <button class="btn primary grow" type="submit">Guardar</button>
+        <button class="btn" type="button" id="testBtn">Probar claves</button>
+      </div>
+      <p class="hint" id="testResult"></p>
+      <p class="hint">Tus claves se guardan solo en este navegador y se envían únicamente al servicio que elijas.</p>
+    </form>
+  </section>
+
+  <div class="toast" id="toast" hidden></div>
+  <script type="module" src="panel.js"></script>
+</body>
+</html>

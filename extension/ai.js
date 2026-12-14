@@ -1,0 +1,396 @@
+// Llamadas a las APIs de IA (transcripción y resumen).
+import {
+  fmt, parseJson, normalizeSummary, transcriptText, spread, splitText, partialNotice, pickGeminiModel,
+  encodeWav, wavDuration, bytesToBase64, parseTranscriptSegments,
+} from "./core.js";
+
+export const DEFAULT_SETTINGS = {
+  sttProvider: "groq",
+  sttKey: "",
+  sttModel: "",
+  sttBase: "",
+  language: "es",
+  llmProvider: "gemini", // gratis con una cuenta de Google, sin tarjeta
+  llmKey: "",
+  llmModel: "",
+  llmBase: "",
+  summaryLang: "español",
+  translate: false, // traducir la transcripción al idioma de los apuntes (clases en otro idioma)
+  screenshots: true,
+  autoSummary: true,
+  fromStart: true,
+  speed: 1.5,
+};
+
+export const STT_PRESETS = {
+  groq: { base: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo", label: "Groq (gratis, recomendado)" },
+  // Gemini no tiene /audio/transcriptions: se le manda el audio como WAV y devuelve JSON con los tiempos.
+  gemini: { base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "auto", label: "Gemini (Google, gratis)" },
+  openai: { base: "https://api.openai.com/v1", model: "whisper-1", label: "OpenAI" },
+  custom: { base: "http://localhost:8000/v1", model: "whisper-1", label: "Otro compatible con OpenAI" },
+};
+
+// model "auto": se elige el mejor modelo gratuito disponible en la cuenta (ver resolveModel).
+export const LLM_PRESETS = {
+  gemini: { base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "auto", label: "Gemini (Google, gratis)", vision: true, thinking: true },
+  nvidia: { base: "https://integrate.api.nvidia.com/v1", model: "meta/llama-3.3-70b-instruct", label: "NVIDIA (créditos gratis)", vision: false },
+  anthropic: { base: "https://api.anthropic.com/v1", model: "claude-sonnet-5-5", label: "Claude (Anthropic)", vision: true },
+  openai: { base: "https://api.openai.com/v1", model: "gpt-4o-mini", label: "OpenAI", vision: true },
+  groq: { base: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", label: "Groq (gratis, solo clases cortas)", vision: false },
+  custom: { base: "http://localhost:11434/v1", model: "llama3.1", label: "Ollama / otro compatible", vision: false },
+};
+
+const stt = (s) => ({
+  base: (s.sttBase || STT_PRESETS[s.sttProvider]?.base || "").replace(/\/+$/, ""),
+  model: s.sttModel || STT_PRESETS[s.sttProvider]?.model,
+  key: sttKeyOf(s),
+});
+// Si transcripción y resumen usan el mismo servicio, una sola clave sirve para ambos.
+const sttKeyOf = (s) => s.sttKey || (s.sttProvider === s.llmProvider ? s.llmKey : "");
+const llmKeyOf = (s) => s.llmKey || (s.sttProvider === s.llmProvider ? s.sttKey : "");
+const llm = (s) => ({
+  base: (s.llmBase || LLM_PRESETS[s.llmProvider]?.base || "").replace(/\/+$/, ""),
+  model: s.llmModel || LLM_PRESETS[s.llmProvider]?.model,
+  vision: LLM_PRESETS[s.llmProvider]?.vision ?? false,
+  thinking: LLM_PRESETS[s.llmProvider]?.thinking ?? false,
+});
+
+export function missingSettings(s) {
+  const out = [];
+  if (!sttKeyOf(s) && s.sttProvider !== "custom") out.push("la clave de transcripción");
+  if (!llmKeyOf(s) && s.llmProvider !== "custom") out.push("la clave del resumen");
+  return out;
+}
+
+async function errorText(r) {
+  const t = await r.text();
+  try {
+    const j = JSON.parse(t);
+    const msg = j.error?.message || j.error || t;
+    return typeof msg === "string" ? msg : JSON.stringify(msg);
+  } catch {
+    return t.slice(0, 300);
+  }
+}
+
+const RETRIES = 3;
+const RETRY_BASE_MS = 4000;
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+const retryable = (status) => status === 408 || status === 429 || status >= 500;
+
+// fetch con tiempo máximo y reintentos ante 429/5xx o caídas de red.
+// makeInit se llama en cada intento (un FormData o un body no se reutilizan entre intentos).
+async function fetchWithRetry(url, makeInit, { label, timeoutMs }) {
+  let lastErr;
+  for (let attempt = 0; attempt < RETRIES; attempt++) {
+    if (attempt) await sleep(RETRY_BASE_MS * attempt);
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+      const r = await fetch(url, { ...makeInit(), signal: ctrl.signal });
+      if (r.ok) return r;
+      lastErr = new Error(`${label} (${r.status}): ${await errorText(r)}`);
+      if (!retryable(r.status)) throw lastErr;
+    } catch (e) {
+      if (e === lastErr) throw e;
+      lastErr = new Error(e.name === "AbortError"
+        ? `${label}: el servicio tardó demasiado en responder.`
+        : `${label}: no se pudo conectar (${e.message}). Revisa tu conexión o la URL del servicio.`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr;
+}
+
+// --------- transcripción de un tramo de audio ---------
+const STT_TIMEOUT_MS = 120000;
+
+export async function transcribeBlob(blob, settings, contextPrompt = "") {
+  // Gemini escucha y traduce a la vez; Whisper solo transcribe, así que se traduce después.
+  if (settings.sttProvider === "gemini") return transcribeWithGemini(blob, settings, contextPrompt);
+  const segs = await transcribeWithWhisper(blob, settings, contextPrompt);
+  return needsTranslation(settings) ? translateSegments(settings, segs) : segs;
+}
+
+async function transcribeWithWhisper(blob, settings, contextPrompt) {
+  const { base, model } = stt(settings);
+  const makeInit = () => {
+    const fd = new FormData();
+    fd.append("file", blob, blob.type.includes("wav") ? "tramo.wav" : "tramo.webm");
+    fd.append("model", model);
+    fd.append("response_format", "verbose_json");
+    fd.append("timestamp_granularities[]", "segment");
+    fd.append("temperature", "0");
+    if (settings.language) fd.append("language", settings.language);
+    // El título de la clase ayuda a Whisper con nombres propios y jerga.
+    if (contextPrompt) fd.append("prompt", contextPrompt.slice(0, 400));
+    return {
+      method: "POST",
+      headers: sttKeyOf(settings) ? { Authorization: `Bearer ${sttKeyOf(settings)}` } : {},
+      body: fd,
+    };
+  };
+  const r = await fetchWithRetry(`${base}/audio/transcriptions`, makeInit, { label: "Transcripción", timeoutMs: STT_TIMEOUT_MS });
+  const j = await r.json();
+  if (Array.isArray(j.segments) && j.segments.length) return j.segments;
+  return j.text ? [{ start: 0, end: j.duration || 0, text: j.text }] : [];
+}
+
+// --------- transcripción con Gemini ---------
+const GEMINI_SAMPLE_RATE = 16000; // mono 16 kHz: 5 min ≈ 9,6 MB, dentro del límite de 20 MB por petición
+const GEMINI_STT_MAX_TOKENS = 12000;
+
+// Decodifica el tramo grabado (webm/opus) y lo convierte a WAV mono de 16 kHz.
+// Necesita OfflineAudioContext: funciona en el documento offscreen y en el panel.
+async function toWav(blob) {
+  if (blob.type.includes("wav")) return blob.arrayBuffer();
+  const data = await blob.arrayBuffer();
+  const tmp = new OfflineAudioContext(1, 1, GEMINI_SAMPLE_RATE);
+  const decoded = await tmp.decodeAudioData(data);
+  const frames = Math.max(1, Math.ceil(decoded.duration * GEMINI_SAMPLE_RATE));
+  const ctx = new OfflineAudioContext(1, frames, GEMINI_SAMPLE_RATE);
+  const src = ctx.createBufferSource();
+  src.buffer = decoded;
+  src.connect(ctx.destination);
+  src.start();
+  const rendered = await ctx.startRendering();
+  return encodeWav(rendered.getChannelData(0), GEMINI_SAMPLE_RATE);
+}
+
+const LANG_NAMES = { es: "español", pt: "portugués", en: "inglés" };
+const targetLang = (settings) => (settings.summaryLang || "español").trim();
+
+// ¿Hay que traducir? Solo si está activado y la clase no está ya en el idioma de los apuntes.
+// Con «Detectar automáticamente» no se sabe el idioma, así que se traduce (lo que ya esté bien queda igual).
+export function needsTranslation(settings) {
+  if (!settings.translate) return false;
+  const source = LANG_NAMES[settings.language];
+  return !source || source !== targetLang(settings).toLowerCase();
+}
+
+export function geminiTranscriptPrompt(settings, title, audioDur) {
+  const lang = LANG_NAMES[settings.language];
+  const translate = needsTranslation(settings);
+  const target = targetLang(settings);
+  const langLine = translate
+    ? `${lang ? `El audio está en ${lang}.` : ""} Escribe cada frase traducida al ${target}, de forma fiel y natural (si alguna ya está en ${target}, déjala igual).`
+    : lang ? `El audio está en ${lang}; escribe la transcripción en ${lang}.` : "Escribe en el idioma en que se habla.";
+  const rule = translate
+    ? "Traduce todo lo que se dice, frase por frase: no resumas ni añadas nada."
+    : "Escribe solo lo que se dice: no resumas, no traduzcas, no añadas nada.";
+  return `${translate ? "Escucha" : "Transcribe literalmente"} este audio de una clase grabada${title ? ` titulada "${title}"` : ""}.
+${langLine}
+El audio dura ${audioDur.toFixed(1)} segundos.
+Divide el texto en segmentos de una o dos frases (unos 5 a 15 segundos cada uno), en orden.
+"start" y "end" son los segundos desde el inicio de ESTE audio (números con un decimal), entre 0 y ${audioDur.toFixed(1)}.
+${rule} Omite música, ruidos y silencios.
+Si no se habla nada, devuelve {"segments": []}.
+Responde SOLO con JSON: {"segments": [{"start": 0.0, "end": 6.5, "text": "..."}]}`;
+}
+
+async function geminiTranscribeWith(api, model, b64, prompt) {
+  const r = await fetchWithRetry(`${api.base}/chat/completions`, () => ({
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${api.key}` },
+    body: JSON.stringify({
+      model,
+      max_tokens: GEMINI_STT_MAX_TOKENS,
+      reasoning_effort: "low",
+      messages: [{
+        role: "user",
+        content: [
+          { type: "text", text: prompt },
+          { type: "input_audio", input_audio: { data: b64, format: "wav" } },
+        ],
+      }],
+    }),
+  }), { label: "Transcripción (Gemini)", timeoutMs: STT_TIMEOUT_MS });
+  const j = await r.json();
+  return j.choices?.[0]?.message?.content || "";
+}
+
+async function transcribeWithGemini(blob, settings, title) {
+  const api = stt(settings);
+  const wav = await toWav(blob);
+  const audioDur = wavDuration(wav);
+  const b64 = bytesToBase64(new Uint8Array(wav));
+  const prompt = geminiTranscriptPrompt(settings, title, audioDur);
+  // Flash-Lite primero: el plan gratis le da muchas más peticiones al día que a Flash.
+  let raw;
+  try {
+    raw = await geminiTranscribeWith(api, await resolveModel(api, { lite: true }), b64, prompt);
+  } catch (e) {
+    if (api.model !== "auto" || !/\(429\)/.test(e.message)) throw e;
+    raw = await geminiTranscribeWith(api, await resolveModel(api), b64, prompt);
+  }
+  return parseTranscriptSegments(raw, audioDur);
+}
+
+// --------- traducción de lo que transcribió Whisper ---------
+const TRANSLATE_MAX_TOKENS = 6000;
+
+// Traduce el texto de cada frase con el servicio del resumen (Flash-Lite si es Gemini automático),
+// manteniendo los tiempos. Si algo falla, se queda el texto original: mejor en inglés que perderlo.
+export async function translateSegments(settings, segments) {
+  if (!segments.length) return segments;
+  const target = targetLang(settings);
+  const system = `Eres traductor de clases grabadas. Traduce al ${target} cada texto de la lista, de forma fiel y natural. ` +
+    `Conserva nombres propios, marcas, comandos y código. Si un texto ya está en ${target}, déjalo igual. ` +
+    `Responde SOLO con JSON: {"texts": ["..."]}, con exactamente ${segments.length} textos en el mismo orden.`;
+  const text = JSON.stringify({ texts: segments.map((s) => s.text) });
+  try {
+    const api = llmApi(settings);
+    const model = await resolveModel(api, { lite: true });
+    const raw = await completeWith(settings, model, system, text, [], TRANSLATE_MAX_TOKENS);
+    const texts = parseJson(raw).texts;
+    const valid = Array.isArray(texts) && texts.length === segments.length && texts.every((t) => typeof t === "string" && t.trim());
+    if (!valid) throw new Error("la traducción no tiene el mismo número de frases");
+    return segments.map((s, i) => ({ ...s, text: texts[i].trim() }));
+  } catch (e) {
+    console.warn("Cursoteca: no se pudo traducir este tramo; se guarda el original.", e.message);
+    return segments;
+  }
+}
+
+// --------- LLM ---------
+const LLM_TIMEOUT_MS = 180000;
+const THINKING_EXTRA_TOKENS = 4000; // los modelos que "piensan" gastan tokens antes de responder
+
+// Google cambia a menudo qué modelos son gratuitos: con "auto" se consulta la lista de la cuenta
+// y se elige el mejor Flash disponible (o Flash-Lite si se pide como respaldo).
+const modelCache = new Map();
+// api: { base, model, key } del servicio (resumen o transcripción).
+async function resolveModel(api, { lite = false } = {}) {
+  const { base, model, key } = api;
+  if (model !== "auto") return model;
+  const cacheKey = `${base}|${key}|${lite}`;
+  if (modelCache.has(cacheKey)) return modelCache.get(cacheKey);
+  const r = await fetchWithRetry(`${base}/models`, () => ({
+    headers: { Authorization: `Bearer ${key}` },
+  }), { label: "Gemini", timeoutMs: 20000 });
+  const ids = ((await r.json()).data || []).map((m) => m.id);
+  const picked = pickGeminiModel(ids, { lite }) || pickGeminiModel(ids, { lite: !lite });
+  if (!picked) throw new Error("Gemini: no encontré un modelo Flash disponible en tu cuenta. Escribe uno en Ajustes → Avanzado.");
+  modelCache.set(cacheKey, picked);
+  return picked;
+}
+
+const llmApi = (s) => ({ ...llm(s), key: llmKeyOf(s) });
+
+export async function complete(settings, system, text, images = [], maxTokens = 4000) {
+  try {
+    return await completeWith(settings, await resolveModel(llmApi(settings)), system, text, images, maxTokens);
+  } catch (e) {
+    // El modelo Flash gratuito tiene pocas peticiones al día: si se agotan, se usa Flash-Lite.
+    if (llm(settings).model !== "auto" || !/\(429\)/.test(e.message)) throw e;
+    const lite = await resolveModel(llmApi(settings), { lite: true });
+    return completeWith(settings, lite, system, text, images, maxTokens);
+  }
+}
+
+async function completeWith(settings, model, system, text, images, maxTokens) {
+  const { base, vision, thinking } = llm(settings);
+  const imgs = vision ? images : [];
+  if (settings.llmProvider === "anthropic") {
+    const content = imgs.map((d) => ({
+      type: "image",
+      source: { type: "base64", media_type: "image/jpeg", data: d.split(",")[1] },
+    }));
+    content.push({ type: "text", text });
+    const r = await fetchWithRetry(`${base}/messages`, () => ({
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": llmKeyOf(settings),
+        "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true",
+      },
+      body: JSON.stringify({ model, max_tokens: maxTokens, system, messages: [{ role: "user", content }] }),
+    }), { label: "Claude", timeoutMs: LLM_TIMEOUT_MS });
+    const j = await r.json();
+    return (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
+  }
+  const user = imgs.length
+    ? [{ type: "text", text }, ...imgs.map((d) => ({ type: "image_url", image_url: { url: d } }))]
+    : text;
+  const r = await fetchWithRetry(`${base}/chat/completions`, () => ({
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      ...(llmKeyOf(settings) ? { Authorization: `Bearer ${llmKeyOf(settings)}` } : {}),
+    },
+    body: JSON.stringify({
+      model,
+      max_tokens: thinking ? maxTokens + THINKING_EXTRA_TOKENS : maxTokens,
+      ...(thinking ? { reasoning_effort: "low" } : {}),
+      messages: [{ role: "system", content: system }, { role: "user", content: user }],
+    }),
+  }), { label: "IA", timeoutMs: LLM_TIMEOUT_MS });
+  const j = await r.json();
+  return j.choices?.[0]?.message?.content || "";
+}
+
+// --------- resumen de la clase ---------
+export const MAX_SINGLE = 150000; // caracteres de transcripción que caben en una sola llamada
+const MAX_FRAMES_TO_MODEL = 12;
+
+const SYSTEM = (lang) => `Eres un asistente que toma apuntes de clases grabadas (cursos online), al estilo de Fathom.
+Recibes la transcripción del profesor con marcas de tiempo [mm:ss] y, a veces, capturas de lo que se veía en el video.
+Escribe SIEMPRE en ${lang}. Sé concreto y útil para un alumno que quiere aprender y repasar: conserva nombres,
+cifras, herramientas, fórmulas, comandos y ejemplos reales. No inventes nada que no esté en el audio o en las imágenes.
+Responde SOLO con un objeto JSON válido, sin texto antes ni después.`;
+
+const FORMAT = `Devuelve exactamente este JSON:
+{
+  "title": "título corto y específico de la clase",
+  "tldr": "1-2 frases con lo esencial que enseña la clase",
+  "summary": "resumen en markdown, organizado con ### subtítulos por tema, párrafos cortos y viñetas",
+  "key_concepts": [{"concept": "nombre", "explanation": "explicación clara en 1-2 frases"}],
+  "steps": ["paso o procedimiento enseñado, en orden (vacío si la clase no enseña un proceso)"],
+  "action_items": [{"task": "tarea, ejercicio o acción que el profesor pide o recomienda hacer", "timestamp": segundos_o_null}],
+  "resources": ["herramienta, sitio, libro, plantilla o enlace mencionado"],
+  "quotes": [{"text": "frase literal destacada del profesor", "timestamp": segundos}],
+  "chapters": [{"start": segundos, "title": "tema", "summary": "una frase"}],
+  "review_questions": [{"q": "pregunta para repasar", "a": "respuesta breve"}],
+  "screen_notes": "qué se mostró en pantalla y fue importante (vacío si no hay capturas)"
+}
+Los capítulos cubren toda la clase en orden, con "start" en segundos (número). Entre 3 y 6 preguntas de repaso.`;
+
+// Arma el texto que recibe el modelo (exportado para poder probarlo).
+export function buildSummaryPrompt(lesson, transcriptOrNotes, frames = []) {
+  const dur = lesson.duration || lesson.transcript?.at(-1)?.end || 0;
+  const partial = partialNotice(lesson.coverage || [], dur);
+  const frameInfo = frames.length ? `Capturas adjuntas, en orden, tomadas en: ${frames.map((f) => fmt(f.t)).join(", ")}.\n` : "";
+  return `Clase: "${lesson.title}"\nDuración: ${fmt(dur)}.\n${partial}${frameInfo}\nTRANSCRIPCIÓN:\n${transcriptOrNotes}\n\n${FORMAT}`;
+}
+
+export async function summarizeLesson(settings, lesson, frames = []) {
+  const lang = settings.summaryLang || "español";
+  let text = transcriptText(lesson.transcript || []);
+  // Clases muy largas: se toman apuntes por partes y luego se unen en el resumen final.
+  if (text.length > MAX_SINGLE) {
+    const notes = [];
+    for (const part of splitText(text, MAX_SINGLE / 2)) {
+      notes.push(await complete(settings,
+        `Toma apuntes detallados en ${lang} de este tramo de una clase. Conserva las marcas de tiempo [mm:ss] de cada tema, conceptos, pasos, tareas, recursos y frases literales destacadas. No inventes nada.`,
+        part, [], 3000));
+    }
+    text = "APUNTES POR TRAMOS (la clase era muy larga):\n\n" + notes.join("\n\n---\n\n");
+  }
+  const fr = spread(frames, MAX_FRAMES_TO_MODEL);
+  const raw = await complete(settings, SYSTEM(lang), buildSummaryPrompt(lesson, text, fr), fr.map((f) => f.dataUrl), 8000);
+  return normalizeSummary(parseJson(raw));
+}
+
+export async function askLesson(settings, lesson, question) {
+  const lang = settings.summaryLang || "español";
+  const s = lesson.summary || {};
+  const history = (lesson.chat || []).slice(-6).map((m) => `${m.role === "user" ? "Alumno" : "Asistente"}: ${m.text}`).join("\n");
+  const prompt = `RESUMEN:\n${s.tldr || ""}\n${s.summary || ""}\n\nTRANSCRIPCIÓN:\n${transcriptText(lesson.transcript || []).slice(0, MAX_SINGLE)}\n\n` +
+    (history ? `CONVERSACIÓN PREVIA:\n${history}\n\n` : "") + `PREGUNTA: ${question}`;
+  const sys = `Respondes preguntas de un alumno sobre una clase grabada, usando solo su transcripción y resumen. ` +
+    `Responde en ${lang}, claro y breve. Cita los momentos relevantes con su marca de tiempo entre corchetes, ` +
+    `por ejemplo [12:34]. Si la respuesta no está en la clase, dilo y, si ayuda, explica el concepto de forma general aclarando que no viene de la clase.`;
+  return (await complete(settings, sys, prompt, [], 1500)).trim();
+}

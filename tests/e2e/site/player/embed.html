@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="es">
+<head><meta charset="utf-8" /><title>Reproductor</title><style>body{margin:0}</style></head>
+<body>
+  <nv-player></nv-player>
+  <script>
+    // Reproductor con el <video> dentro de un shadow DOM abierto (como mux-player).
+    customElements.define("nv-player", class extends HTMLElement {
+      constructor() {
+        super();
+        const root = this.attachShadow({ mode: "open" });
+        root.innerHTML = '<video src="/media/clase.webm" controls preload="auto" style="width:800px;height:450px;background:#000"></video>';
+      }
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+{
+  "name": "cursoteca",
+  "version": "1.2.0",
+  "private": true,
+  "description": "Cursoteca — extensión de Chrome que resume y organiza tus cursos en video. La extensión está en extension/.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/unit/*.test.js",
+    "test:e2e": "node tests/e2e/run.mjs",
+    "test:all": "npm test && npm run test:e2e"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/villa-369/cursoteca.git"
+  }
+}

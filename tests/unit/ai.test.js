@@ -1,0 +1,190 @@
+// Tests del proveedor Gemini en ai.js con fetch simulado (node --test).
+import { test, describe, beforeEach, afterEach } from "node:test";
+import assert from "node:assert/strict";
+import { pickGeminiModel } from "../../extension/core.js";
+import { complete, DEFAULT_SETTINGS } from "../../extension/ai.js";
+
+describe("elegir modelo de Gemini", () => {
+  const ids = [
+    "models/gemini-2.5-flash", "models/gemini-3.8-flash", "models/gemini-3.8-flash-preview-09",
+    "models/gemini-3.5-flash-lite", "models/gemini-3.8-flash-image", "models/gemini-3.1-pro", "models/embedding-001",
+  ];
+  test("elige el Flash estable más reciente", () => {
+    assert.equal(pickGeminiModel(ids), "gemini-3.8-flash");
+  });
+  test("con lite elige el Flash-Lite", () => {
+    assert.equal(pickGeminiModel(ids, { lite: true }), "gemini-3.5-flash-lite");
+  });
+  test("sin candidatos devuelve null", () => {
+    assert.equal(pickGeminiModel(["models/embedding-001"]), null);
+  });
+});
+
+describe("Gemini por la API compatible con OpenAI", () => {
+  const realFetch = globalThis.fetch;
+  let calls;
+  const ok = (obj) => new Response(JSON.stringify(obj), { status: 200 });
+  const settings = { ...DEFAULT_SETTINGS, llmKey: "AIza-prueba" };
+
+  beforeEach(() => { calls = []; });
+  afterEach(() => { globalThis.fetch = realFetch; });
+
+  test("Gemini es el proveedor por defecto", () => {
+    assert.equal(DEFAULT_SETTINGS.llmProvider, "gemini");
+    assert.equal(DEFAULT_SETTINGS.sttProvider, "groq");
+  });
+
+  test("resuelve el modelo, manda imágenes y reserva tokens para pensar", async () => {
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({ url, init });
+      if (url.endsWith("/models")) return ok({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash-lite" }] });
+      return ok({ choices: [{ message: { content: "hola" } }] });
+    };
+    const out = await complete(settings, "sistema", "texto", ["data:image/jpeg;base64,AAA"], 1000);
+    assert.equal(out, "hola");
+    assert.ok(calls[0].url.startsWith("https://generativelanguage.googleapis.com/v1beta/openai/models"));
+    assert.equal(calls[0].init.headers.Authorization, "Bearer AIza-prueba");
+    const body = JSON.parse(calls[1].init.body);
+    assert.equal(body.model, "gemini-3.8-flash");
+    assert.equal(body.reasoning_effort, "low");
+    assert.equal(body.max_tokens, 5000);
+    assert.equal(body.messages[1].content[1].image_url.url, "data:image/jpeg;base64,AAA");
+  });
+
+  test("si se agota el cupo de Flash (429) usa Flash-Lite", { timeout: 30000 }, async () => {
+    globalThis.fetch = async (url, init = {}) => {
+      if (url.endsWith("/models")) return ok({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash-lite" }] });
+      const model = JSON.parse(init.body).model;
+      calls.push(model);
+      if (model === "gemini-3.8-flash") return new Response(JSON.stringify({ error: { message: "quota" } }), { status: 429 });
+      return ok({ choices: [{ message: { content: "desde lite" } }] });
+    };
+    const out = await complete(settings, "s", "t", [], 100);
+    assert.equal(out, "desde lite");
+    assert.equal(calls.at(-1), "gemini-3.5-flash-lite");
+  });
+
+  test("con un modelo escrito a mano no consulta la lista ni cambia de modelo", async () => {
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push(url);
+      return new Response(JSON.stringify({ error: { message: "clave inválida" } }), { status: 400 });
+    };
+    await assert.rejects(complete({ ...settings, llmModel: "gemini-x" }, "s", "t"), /IA \(400\): clave inválida/);
+    assert.equal(calls.length, 1);
+  });
+});
+
+describe("transcripción con Gemini", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+
+  test("manda el audio WAV, usa Flash-Lite y devuelve segmentos con tiempos", async () => {
+    const { encodeWav } = await import("../../extension/core.js");
+    const { transcribeBlob, geminiTranscriptPrompt } = await import("../../extension/ai.js");
+    const wav = new Blob([encodeWav(new Float32Array(16000 * 3), 16000)], { type: "audio/wav" });
+    const calls = [];
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({ url, init });
+      if (url.endsWith("/models")) return new Response(JSON.stringify({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash-lite" }] }));
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"segments":[{"start":0.5,"end":2.5,"text":"Hola clase"}]}' } }] }));
+    };
+    // Solo hay clave en el resumen: la misma clave de Gemini sirve para transcribir.
+    const settings = { ...DEFAULT_SETTINGS, sttProvider: "gemini", sttKey: "", llmProvider: "gemini", llmKey: "AIza-x" };
+    const segs = await transcribeBlob(wav, settings, "Clase 1");
+    assert.deepEqual(segs, [{ start: 0.5, end: 2.5, text: "Hola clase" }]);
+    const req = calls.find((c) => c.url.endsWith("/chat/completions"));
+    assert.equal(req.init.headers.Authorization, "Bearer AIza-x");
+    const body = JSON.parse(req.init.body);
+    assert.equal(body.model, "gemini-3.5-flash-lite");
+    const audio = body.messages[0].content.find((c) => c.type === "input_audio");
+    assert.equal(audio.input_audio.format, "wav");
+    assert.equal(Buffer.from(audio.input_audio.data, "base64").subarray(0, 4).toString(), "RIFF");
+    const prompt = body.messages[0].content[0].text;
+    assert.match(prompt, /español/);
+    assert.match(prompt, /3\.0 segundos/);
+    assert.match(prompt, /Clase 1/);
+    assert.match(geminiTranscriptPrompt({ language: "" }, "", 10), /idioma en que se habla/);
+  });
+
+  test("con la misma clave para ambos servicios no faltan claves", async () => {
+    const { missingSettings } = await import("../../extension/ai.js");
+    assert.deepEqual(missingSettings({ ...DEFAULT_SETTINGS, sttProvider: "gemini", llmKey: "AIza" }), []);
+    assert.equal(missingSettings({ ...DEFAULT_SETTINGS, llmKey: "AIza" }).length, 1); // Groq necesita su propia clave
+  });
+});
+
+describe("traducir la transcripción al idioma de los apuntes", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+  const models = () => new Response(JSON.stringify({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash-lite" }] }));
+  const chat = (content) => new Response(JSON.stringify({ choices: [{ message: { content } }] }));
+  const english = [{ start: 0, end: 4, text: "Welcome to the class." }, { start: 4, end: 9, text: "Let's install the pixel." }];
+  const groqTranslate = { ...DEFAULT_SETTINGS, sttKey: "gsk_x", llmKey: "AIza-t", language: "en", translate: true };
+
+  test("solo traduce si está activado y el idioma de la clase es otro", async () => {
+    const { needsTranslation } = await import("../../extension/ai.js");
+    assert.equal(needsTranslation({ ...DEFAULT_SETTINGS, language: "en" }), false); // desactivado por defecto
+    assert.equal(needsTranslation(groqTranslate), true);
+    assert.equal(needsTranslation({ ...groqTranslate, language: "es", summaryLang: "Español" }), false);
+    assert.equal(needsTranslation({ ...groqTranslate, language: "" }), true); // detectar idioma: se traduce por si acaso
+  });
+
+  test("con Groq: transcribe en inglés y traduce cada frase con Flash-Lite, sin tocar los tiempos", async () => {
+    const { transcribeBlob } = await import("../../extension/ai.js");
+    const calls = [];
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({ url, init });
+      if (url.endsWith("/audio/transcriptions")) return new Response(JSON.stringify({ segments: english }));
+      if (url.endsWith("/models")) return models();
+      return chat('```json\n{"texts": ["Bienvenidos a la clase.", "Vamos a instalar el píxel."]}\n```');
+    };
+    const segs = await transcribeBlob(new Blob(["x"], { type: "audio/webm" }), groqTranslate, "Pixel class");
+    assert.deepEqual(segs, [
+      { start: 0, end: 4, text: "Bienvenidos a la clase." },
+      { start: 4, end: 9, text: "Vamos a instalar el píxel." },
+    ]);
+    assert.equal(calls.find((c) => c.url.endsWith("/audio/transcriptions")).init.body.get("language"), "en");
+    const req = calls.filter((c) => c.url.endsWith("/chat/completions"));
+    assert.equal(req.length, 1);
+    const body = JSON.parse(req[0].init.body);
+    assert.equal(body.model, "gemini-3.5-flash-lite");
+    assert.equal(req[0].init.headers.Authorization, "Bearer AIza-t");
+    assert.match(JSON.stringify(body.messages), /español/);
+    assert.match(JSON.stringify(body.messages), /Let's install the pixel/);
+  });
+
+  test("si la traducción falla o no cuadra, se queda el texto original", async () => {
+    const { transcribeBlob } = await import("../../extension/ai.js");
+    globalThis.fetch = async (url) => {
+      if (url.endsWith("/audio/transcriptions")) return new Response(JSON.stringify({ segments: english }));
+      if (url.endsWith("/models")) return models();
+      return chat('{"texts": ["Solo una"]}');
+    };
+    assert.deepEqual(await transcribeBlob(new Blob(["x"]), groqTranslate), english);
+    globalThis.fetch = async (url) => {
+      if (url.endsWith("/audio/transcriptions")) return new Response(JSON.stringify({ segments: english }));
+      return new Response("{}", { status: 400 });
+    };
+    assert.deepEqual(await transcribeBlob(new Blob(["x"]), groqTranslate), english);
+  });
+
+  test("con Gemini: escucha y traduce en una sola petición", async () => {
+    const { encodeWav } = await import("../../extension/core.js");
+    const { transcribeBlob, geminiTranscriptPrompt } = await import("../../extension/ai.js");
+    const calls = [];
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({ url, init });
+      if (url.endsWith("/models")) return models();
+      return chat('{"segments":[{"start":0.5,"end":2.5,"text":"Hola clase"}]}');
+    };
+    const settings = { ...groqTranslate, sttProvider: "gemini", sttKey: "", llmProvider: "gemini" };
+    const wav = new Blob([encodeWav(new Float32Array(16000 * 3), 16000)], { type: "audio/wav" });
+    assert.deepEqual(await transcribeBlob(wav, settings), [{ start: 0.5, end: 2.5, text: "Hola clase" }]);
+    assert.equal(calls.filter((c) => c.url.endsWith("/chat/completions")).length, 1);
+    const prompt = geminiTranscriptPrompt(settings, "", 3);
+    assert.match(prompt, /inglés/);
+    assert.match(prompt, /tradu\w+ al español/);
+    assert.doesNotMatch(prompt, /no traduzcas/);
+    assert.match(geminiTranscriptPrompt({ ...settings, translate: false }, "", 3), /no traduzcas/);
+  });
+});
