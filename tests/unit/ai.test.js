@@ -99,6 +99,37 @@ describe("Gemini por la API compatible con OpenAI", () => {
   });
 });
 
+describe("NVIDIA (Nemotron con visión)", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+  const settings = { ...DEFAULT_SETTINGS, llmProvider: "nvidia", llmKey: "nvapi-prueba" };
+
+  test("usa Nemotron, manda capturas y pide razonamiento bajo a su manera", async () => {
+    const calls = [];
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }));
+    };
+    const out = await complete(settings, "s", "t", ["data:image/jpeg;base64,AAA"], 1000);
+    assert.equal(out, "ok");
+    assert.equal(calls.length, 1); // modelo fijo: no consulta la lista
+    assert.equal(calls[0].url, "https://integrate.api.nvidia.com/v1/chat/completions");
+    const body = JSON.parse(calls[0].init.body);
+    assert.equal(body.model, "nvidia/nemotron-3.5-super-vl-120b-a12b");
+    assert.deepEqual(body.chat_template_kwargs, { enable_thinking: true, low_effort: true });
+    assert.equal(body.reasoning_effort, undefined);
+    assert.equal(body.max_tokens, 5000);
+    assert.equal(body.messages[1].content[1].image_url.url, "data:image/jpeg;base64,AAA");
+  });
+
+  test("quita el razonamiento <think> antes de la respuesta", async () => {
+    globalThis.fetch = async () => new Response(JSON.stringify({
+      choices: [{ message: { content: '<think>armo el {json} así</think>\n{"title":"Clase"}' } }],
+    }));
+    assert.equal(await complete(settings, "s", "t"), '{"title":"Clase"}');
+  });
+});
+
 describe("transcripción con Gemini", () => {
   const realFetch = globalThis.fetch;
   afterEach(() => { globalThis.fetch = realFetch; });

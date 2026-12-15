@@ -86,7 +86,7 @@ Cambian con frecuencia; consúltalos en la consola de cada servicio.
 
 ### Otras opciones
 
-- **NVIDIA** ([build.nvidia.com](https://build.nvidia.com)): créditos gratis limitados. No lee capturas.
+- **NVIDIA** ([build.nvidia.com](https://build.nvidia.com)): gratis con el modelo Nemotron 3.5 Super VL, con más cupo diario que Gemini Flash (unas 40 peticiones por minuto). Lee también las capturas.
 - **Groq también para el resumen**: es gratis, pero su cupo por minuto es bajo y sirve solo para clases cortas.
 - **Claude / OpenAI**: de pago, y Claude es el de mejor calidad.
 - **Ollama** en tu PC, gratis e ilimitado si tienes un buen equipo. Inícialo con `OLLAMA_ORIGINS=chrome-extension://*`.

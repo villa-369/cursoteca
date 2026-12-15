@@ -34,9 +34,18 @@ export const STT_PRESETS = {
 };
 
 // model "auto": se elige el mejor modelo gratuito disponible en la cuenta (ver resolveModel).
+// reasoning: lo que se añade a la petición para que los modelos que "piensan" lo hagan poco
+// (cada servicio lo pide a su manera).
 export const LLM_PRESETS = {
-  gemini: { base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "auto", label: "Gemini (Google, gratis)", vision: true, thinking: true },
-  nvidia: { base: "https://integrate.api.nvidia.com/v1", model: "meta/llama-3.3-70b-instruct", label: "NVIDIA (créditos gratis)", vision: false },
+  gemini: {
+    base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "auto", label: "Gemini (Google, gratis)",
+    vision: true, reasoning: { reasoning_effort: "low" },
+  },
+  // Llama 3.3 70B se retiró el 25/08/2026; Nemotron 3.5 Super VL es gratis y lee capturas.
+  nvidia: {
+    base: "https://integrate.api.nvidia.com/v1", model: "nvidia/nemotron-3.5-super-vl-120b-a12b", label: "NVIDIA Nemotron (gratis)",
+    vision: true, reasoning: { chat_template_kwargs: { enable_thinking: true, low_effort: true } },
+  },
   anthropic: { base: "https://api.anthropic.com/v1", model: "claude-sonnet-5-5", label: "Claude (Anthropic)", vision: true },
   openai: { base: "https://api.openai.com/v1", model: "gpt-4o-mini", label: "OpenAI", vision: true },
   groq: { base: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", label: "Groq (gratis, solo clases cortas)", vision: false },
@@ -55,7 +64,7 @@ const llm = (s) => ({
   base: (s.llmBase || LLM_PRESETS[s.llmProvider]?.base || "").replace(/\/+$/, ""),
   model: s.llmModel || LLM_PRESETS[s.llmProvider]?.model,
   vision: LLM_PRESETS[s.llmProvider]?.vision ?? false,
-  thinking: LLM_PRESETS[s.llmProvider]?.thinking ?? false,
+  reasoning: LLM_PRESETS[s.llmProvider]?.reasoning ?? null,
 });
 
 export function missingSettings(s) {
@@ -301,7 +310,7 @@ export async function complete(settings, system, text, images = [], maxTokens = 
 }
 
 async function completeWith(settings, model, system, text, images, maxTokens) {
-  const { base, vision, thinking } = llm(settings);
+  const { base, vision, reasoning } = llm(settings);
   const imgs = vision ? images : [];
   if (settings.llmProvider === "anthropic") {
     const content = imgs.map((d) => ({
@@ -333,14 +342,17 @@ async function completeWith(settings, model, system, text, images, maxTokens) {
     },
     body: JSON.stringify({
       model,
-      max_tokens: thinking ? maxTokens + THINKING_EXTRA_TOKENS : maxTokens,
-      ...(thinking ? { reasoning_effort: "low" } : {}),
+      max_tokens: reasoning ? maxTokens + THINKING_EXTRA_TOKENS : maxTokens,
+      ...(reasoning || {}),
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
     }),
   }), { label: "IA", timeoutMs: LLM_TIMEOUT_MS });
   const j = await r.json();
-  return j.choices?.[0]?.message?.content || "";
+  return stripThinking(j.choices?.[0]?.message?.content || "");
 }
+
+// Algunos modelos escriben su razonamiento en <think>…</think> antes de la respuesta.
+const stripThinking = (text) => text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
 
 // --------- resumen de la clase ---------
 export const MAX_SINGLE = 150000; // caracteres de transcripción que caben en una sola llamada

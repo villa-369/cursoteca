@@ -570,7 +570,7 @@ const KEY_HINTS = {
   },
   llm: {
     gemini: 'Gratis y sin tarjeta: entra con tu cuenta de Google en <a href="https://aistudio.google.com/apikey" target="_blank">aistudio.google.com/apikey</a> y pulsa «Create API key». Lee también las capturas. El modelo se elige solo; si agotas el cupo diario se usa el modelo Lite.',
-    nvidia: 'Crea una clave en <a href="https://build.nvidia.com" target="_blank">build.nvidia.com</a> (créditos gratis limitados). No lee las capturas de pantalla.',
+    nvidia: 'Crea una clave en <a href="https://build.nvidia.com" target="_blank">build.nvidia.com</a> y pulsa «Get API Key». Gratis, con más cupo diario que Gemini Flash (unas 40 peticiones por minuto). Lee también las capturas.',
     anthropic: 'Crea una clave en <a href="https://console.anthropic.com" target="_blank">console.anthropic.com</a>. Claude también lee las capturas de pantalla.',
     openai: 'Crea una clave en <a href="https://platform.openai.com/api-keys" target="_blank">platform.openai.com</a>.',
     groq: "Puedes usar la misma clave de Groq de la transcripción. No lee capturas y su cupo gratis por minuto es bajo: sirve para clases cortas.",
