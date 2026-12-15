@@ -128,6 +128,20 @@ async function fetchWithRetry(url, makeInit, { label, timeoutMs }) {
 const STT_TIMEOUT_MS = 120000;
 
 export async function transcribeBlob(blob, settings, contextPrompt = "") {
+  try {
+    return await transcribePrimary(blob, settings, contextPrompt);
+  } catch (e) {
+    // Si el servicio está saturado o sin cupo y hay clave de respaldo, transcribe NVIDIA.
+    if (!settings.nvidiaBackupKey || !shouldSwitchModel(e)) throw e;
+    try {
+      return await transcribeWithNvidia(blob, settings, contextPrompt);
+    } catch (e2) {
+      throw new Error(`${e.message} Tampoco respondió el respaldo de NVIDIA: ${e2.message}`);
+    }
+  }
+}
+
+async function transcribePrimary(blob, settings, contextPrompt) {
   // Gemini escucha y traduce a la vez; Whisper solo transcribe, así que se traduce después.
   if (settings.sttProvider === "gemini") return transcribeWithGemini(blob, settings, contextPrompt);
   const segs = await transcribeWithWhisper(blob, settings, contextPrompt);
@@ -210,14 +224,16 @@ Si no se habla nada, devuelve {"segments": []}.
 Responde SOLO con JSON: {"segments": [{"start": 0.0, "end": 6.5, "text": "..."}]}`;
 }
 
-async function geminiTranscribeWith(api, model, b64, prompt) {
+// Transcribe mandando el audio WAV a un modelo de chat que escucha (Gemini o NVIDIA Omni).
+// reasoning: cómo pedirle a ese servicio que piense poco o nada.
+async function chatTranscribe(api, model, b64, prompt, reasoning, label) {
   const r = await fetchWithRetry(`${api.base}/chat/completions`, () => ({
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${api.key}` },
     body: JSON.stringify({
       model,
       max_tokens: GEMINI_STT_MAX_TOKENS,
-      reasoning_effort: "low",
+      ...reasoning,
       messages: [{
         role: "user",
         content: [
@@ -226,25 +242,45 @@ async function geminiTranscribeWith(api, model, b64, prompt) {
         ],
       }],
     }),
-  }), { label: "Transcripción (Gemini)", timeoutMs: STT_TIMEOUT_MS });
+  }), { label, timeoutMs: STT_TIMEOUT_MS });
   const j = await r.json();
-  return j.choices?.[0]?.message?.content || "";
+  return stripThinking(j.choices?.[0]?.message?.content || "");
 }
+
+// El audio ya convertido a WAV, su duración y el texto que se le pide al modelo.
+async function chatAudioInput(blob, settings, title) {
+  const wav = await toWav(blob);
+  const audioDur = wavDuration(wav);
+  return { audioDur, b64: bytesToBase64(new Uint8Array(wav)), prompt: geminiTranscriptPrompt(settings, title, audioDur) };
+}
+
+const GEMINI_REASONING = { reasoning_effort: "low" };
 
 async function transcribeWithGemini(blob, settings, title) {
   const api = stt(settings);
-  const wav = await toWav(blob);
-  const audioDur = wavDuration(wav);
-  const b64 = bytesToBase64(new Uint8Array(wav));
-  const prompt = geminiTranscriptPrompt(settings, title, audioDur);
+  const { audioDur, b64, prompt } = await chatAudioInput(blob, settings, title);
+  const run = async (model) => chatTranscribe(api, model, b64, prompt, GEMINI_REASONING, "Transcripción (Gemini)");
   // Flash-Lite primero: el plan gratis le da muchas más peticiones al día que a Flash.
   let raw;
   try {
-    raw = await geminiTranscribeWith(api, await resolveModel(api, { lite: true }), b64, prompt);
+    raw = await run(await resolveModel(api, { lite: true }));
   } catch (e) {
     if (api.model !== "auto" || !shouldSwitchModel(e)) throw e;
-    raw = await geminiTranscribeWith(api, await resolveModel(api), b64, prompt);
+    raw = await run(await resolveModel(api));
   }
+  return parseTranscriptSegments(raw, audioDur);
+}
+
+// --------- transcripción de respaldo con NVIDIA ---------
+// Nemotron Omni escucha audio (WAV, hasta 1 hora) y es gratis. Su ficha avisa que transcribe peor
+// con ruido o fuera del inglés: por eso es solo respaldo. Sin razonamiento, para que sea rápido.
+const NVIDIA_STT = { base: "https://integrate.api.nvidia.com/v1", model: "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning" };
+const NVIDIA_STT_REASONING = { chat_template_kwargs: { enable_thinking: false } };
+
+async function transcribeWithNvidia(blob, settings, title) {
+  const { audioDur, b64, prompt } = await chatAudioInput(blob, settings, title);
+  const api = { base: NVIDIA_STT.base, key: settings.nvidiaBackupKey };
+  const raw = await chatTranscribe(api, NVIDIA_STT.model, b64, prompt, NVIDIA_STT_REASONING, "Transcripción (NVIDIA)");
   return parseTranscriptSegments(raw, audioDur);
 }
 

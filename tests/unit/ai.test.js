@@ -147,6 +147,47 @@ describe("NVIDIA como respaldo de Gemini", () => {
   });
 });
 
+describe("NVIDIA como respaldo al transcribir", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+  const wavBlob = async () => {
+    const { encodeWav } = await import("../../extension/core.js");
+    return new Blob([encodeWav(new Float32Array(16000 * 3), 16000)], { type: "audio/wav" });
+  };
+  const settings = { ...DEFAULT_SETTINGS, sttKey: "gsk-prueba", llmKey: "AIza", nvidiaBackupKey: "nvapi-respaldo" };
+
+  test("si Groq está saturado, transcribe NVIDIA Omni con el audio WAV", { timeout: 60000 }, async () => {
+    const { transcribeBlob } = await import("../../extension/ai.js");
+    const calls = [];
+    globalThis.fetch = async (url, init = {}) => {
+      calls.push({ url, init });
+      if (url.includes("groq.com")) return new Response("", { status: 503 });
+      return new Response(JSON.stringify({ choices: [{ message: {
+        content: '<think>…</think>{"segments":[{"start":0.5,"end":2.5,"text":"Hola clase"}]}',
+      } }] }));
+    };
+    const segs = await transcribeBlob(await wavBlob(), settings, "Clase 1");
+    assert.deepEqual(segs, [{ start: 0.5, end: 2.5, text: "Hola clase" }]);
+    const last = calls.at(-1);
+    assert.equal(last.url, "https://integrate.api.nvidia.com/v1/chat/completions");
+    assert.equal(last.init.headers.Authorization, "Bearer nvapi-respaldo");
+    const body = JSON.parse(last.init.body);
+    assert.equal(body.model, "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning");
+    assert.deepEqual(body.chat_template_kwargs, { enable_thinking: false });
+    const audio = body.messages[0].content.find((c) => c.type === "input_audio");
+    assert.equal(audio.input_audio.format, "wav");
+    assert.match(body.messages[0].content[0].text, /Clase 1/);
+  });
+
+  test("sin clave de respaldo, el error de Groq llega igual", { timeout: 60000 }, async () => {
+    const { transcribeBlob } = await import("../../extension/ai.js");
+    const urls = [];
+    globalThis.fetch = async (url) => { urls.push(url); return new Response("", { status: 503 }); };
+    await assert.rejects(transcribeBlob(await wavBlob(), { ...settings, nvidiaBackupKey: "" }), /Transcripción \(503\): .*saturad/);
+    assert.ok(urls.every((u) => !u.includes("nvidia")));
+  });
+});
+
 describe("NVIDIA (Nemotron con visión)", () => {
   const realFetch = globalThis.fetch;
   afterEach(() => { globalThis.fetch = realFetch; });
