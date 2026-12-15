@@ -99,6 +99,54 @@ describe("Gemini por la API compatible con OpenAI", () => {
   });
 });
 
+describe("NVIDIA como respaldo de Gemini", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+  const settings = { ...DEFAULT_SETTINGS, llmKey: "AIza-prueba", nvidiaBackupKey: "nvapi-respaldo" };
+  const models = () => new Response(JSON.stringify({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash-lite" }] }));
+
+  test("si Flash y Flash-Lite están saturados, responde NVIDIA", { timeout: 60000 }, async () => {
+    const calls = [];
+    globalThis.fetch = async (url, init = {}) => {
+      if (url.endsWith("/models")) return models();
+      calls.push({ url, init });
+      if (url.includes("generativelanguage")) return new Response("[]", { status: 503 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "desde nvidia" } }] }));
+    };
+    const out = await complete(settings, "s", "t", ["data:image/jpeg;base64,AAA"], 100);
+    assert.equal(out, "desde nvidia");
+    const last = calls.at(-1);
+    assert.equal(last.url, "https://integrate.api.nvidia.com/v1/chat/completions");
+    assert.equal(last.init.headers.Authorization, "Bearer nvapi-respaldo");
+    const body = JSON.parse(last.init.body);
+    assert.equal(body.model, "nvidia/nemotron-3.5-super-vl-120b-a12b");
+    assert.equal(body.messages[1].content[1].image_url.url, "data:image/jpeg;base64,AAA");
+  });
+
+  test("un error que no es de saturación no pasa a NVIDIA", async () => {
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      if (url.endsWith("/models")) return models();
+      urls.push(url);
+      return new Response(JSON.stringify({ error: { message: "clave inválida" } }), { status: 400 });
+    };
+    await assert.rejects(complete(settings, "s", "t"), /clave inválida/);
+    assert.ok(urls.every((u) => !u.includes("nvidia")));
+  });
+
+  test("si NVIDIA también falla, el mensaje cuenta los dos fallos", { timeout: 90000 }, async () => {
+    globalThis.fetch = async (url) => {
+      if (url.endsWith("/models")) return models();
+      if (url.includes("generativelanguage")) return new Response("[]", { status: 503 });
+      return new Response(JSON.stringify({ error: { message: "clave de NVIDIA inválida" } }), { status: 401 });
+    };
+    const err = await complete(settings, "s", "t").catch((e) => e);
+    assert.match(err.message, /saturad/);
+    assert.match(err.message, /NVIDIA/);
+    assert.match(err.message, /clave de NVIDIA inválida/);
+  });
+});
+
 describe("NVIDIA (Nemotron con visión)", () => {
   const realFetch = globalThis.fetch;
   afterEach(() => { globalThis.fetch = realFetch; });

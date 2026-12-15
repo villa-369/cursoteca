@@ -164,6 +164,11 @@
       </label>
       <label>Clave de API <input class="input" name="llmKey" type="password" autocomplete="off" placeholder="AIza… / nvapi-… / sk-ant-… / gsk_…" /></label>
       <p class="hint" id="llmHint"></p>
+      <div id="backupBox">
+        <label>Clave de NVIDIA de respaldo (opcional) <input class="input" name="nvidiaBackupKey" type="password" autocomplete="off" placeholder="nvapi-…" /></label>
+        <p class="hint">Si Gemini está saturado o se acaba su cupo, el resumen lo hace NVIDIA Nemotron (gratis). Crea la clave en
+          <a href="https://build.nvidia.com" target="_blank">build.nvidia.com</a> con «Get API Key».</p>
+      </div>
       <details><summary>Avanzado</summary>
         <label>Modelo <input class="input" name="llmModel" placeholder="" /></label>
         <label>URL base <input class="input" name="llmBase" placeholder="" /></label>

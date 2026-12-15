@@ -582,6 +582,7 @@ function updateHints() {
   const sp = f.sttProvider.value, lp = f.llmProvider.value;
   $("#sttHint").innerHTML = KEY_HINTS.stt[sp];
   $("#llmHint").innerHTML = KEY_HINTS.llm[lp];
+  $("#backupBox").hidden = lp !== "gemini"; // el respaldo de NVIDIA solo se usa con Gemini
   f.sttModel.placeholder = STT_PRESETS[sp].model === "auto" ? "automático (el mejor gratuito)" : STT_PRESETS[sp].model; f.sttBase.placeholder = STT_PRESETS[sp].base;
   f.llmModel.placeholder = LLM_PRESETS[lp].model === "auto" ? "automático (el mejor gratuito)" : LLM_PRESETS[lp].model; f.llmBase.placeholder = LLM_PRESETS[lp].base;
 }

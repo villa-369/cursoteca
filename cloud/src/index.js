@@ -14,6 +14,7 @@ const aiSettings = (env) => ({
   llmKey: env.LLM_KEY,
   llmModel: env.LLM_MODEL || "",
   llmBase: env.LLM_BASE || "",
+  nvidiaBackupKey: env.NVIDIA_KEY || "", // opcional: respaldo si Gemini está saturado
   summaryLang: env.NOTES_LANG || "español",
 });
 

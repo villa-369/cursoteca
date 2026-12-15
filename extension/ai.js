@@ -14,6 +14,7 @@ export const DEFAULT_SETTINGS = {
   llmKey: "",
   llmModel: "",
   llmBase: "",
+  nvidiaBackupKey: "", // opcional: si Gemini está saturado o sin cupo, el resumen lo hace NVIDIA
   summaryLang: "español",
   translate: false, // traducir la transcripción al idioma de los apuntes (clases en otro idioma)
   screenshots: true,
@@ -300,6 +301,20 @@ const llmApi = (s) => ({ ...llm(s), key: llmKeyOf(s) });
 
 export async function complete(settings, system, text, images = [], maxTokens = 4000) {
   try {
+    return await completeWithLite(settings, system, text, images, maxTokens);
+  } catch (e) {
+    const backup = nvidiaBackup(settings);
+    if (!backup || !shouldSwitchModel(e)) throw e;
+    try {
+      return await completeWith(backup, LLM_PRESETS.nvidia.model, system, text, images, maxTokens);
+    } catch (e2) {
+      throw new Error(`${e.message} Tampoco respondió el respaldo de NVIDIA: ${e2.message}`);
+    }
+  }
+}
+
+async function completeWithLite(settings, system, text, images, maxTokens) {
+  try {
     return await completeWith(settings, await resolveModel(llmApi(settings)), system, text, images, maxTokens);
   } catch (e) {
     // El modelo Flash gratuito tiene pocas peticiones al día y a veces se satura: se usa Flash-Lite.
@@ -307,6 +322,12 @@ export async function complete(settings, system, text, images = [], maxTokens = 
     const lite = await resolveModel(llmApi(settings), { lite: true });
     return completeWith(settings, lite, system, text, images, maxTokens);
   }
+}
+
+// Ajustes para pedir el resumen a NVIDIA cuando Gemini no puede (solo si hay clave de respaldo).
+function nvidiaBackup(settings) {
+  if (settings.llmProvider !== "gemini" || !settings.nvidiaBackupKey) return null;
+  return { ...settings, llmProvider: "nvidia", llmKey: settings.nvidiaBackupKey, llmModel: "", llmBase: "" };
 }
 
 async function completeWith(settings, model, system, text, images, maxTokens) {

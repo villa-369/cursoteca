@@ -80,7 +80,9 @@ Cambian con frecuencia; consúltalos en la consola de cada servicio.
     pregunta del chat.
   - Si también transcribes con Gemini, cada tramo de audio (máx. 5 min) es una petición a Flash-Lite. Una
     clase de 1 hora a 1,5× gasta unas 8–12; más si pausas o saltas mucho, porque cada corte crea un tramo.
-  - Si se agota el cupo, Cursoteca pasa solo al modelo **Flash-Lite**, que admite muchas más.
+  - Si se agota el cupo o Flash está saturado, Cursoteca pasa solo al modelo **Flash-Lite**, que admite muchas más.
+  - **Respaldo con NVIDIA (opcional):** si pones una clave de NVIDIA en «Clave de NVIDIA de respaldo» y Gemini
+    sigue saturado o sin cupo, el resumen lo hace NVIDIA Nemotron. Solo para el resumen y «Pregúntale», no para transcribir.
   - El cupo se renueva cada día. En **Avanzado** puedes escribir un modelo concreto.
   - Lee también las capturas de pantalla.
 
@@ -207,6 +209,10 @@ npx wrangler d1 create cursoteca
    ```
    Usa Gemini por defecto. Para otro servicio, añade en `wrangler.toml` una sección `[vars]` con
    `LLM_PROVIDER` (`openai`, `anthropic`, `groq`…) y, si quieres, `LLM_MODEL` y `NOTES_LANG` (idioma de las respuestas).
+   Opcional, para que NVIDIA responda si Gemini está saturado:
+   ```powershell
+   npx wrangler secret put NVIDIA_KEY
+   ```
 
 ### Conectarla
 
