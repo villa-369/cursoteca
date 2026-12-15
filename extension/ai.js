@@ -65,10 +65,16 @@ export function missingSettings(s) {
   return out;
 }
 
+const BUSY_STATUSES = new Set([500, 502, 503, 504]);
+const BUSY_MESSAGE = "el servicio de IA está saturado ahora mismo (pasa en horas pico y suele durar poco). Espera unos minutos y vuelve a intentarlo.";
+
 async function errorText(r) {
+  if (BUSY_STATUSES.has(r.status)) return BUSY_MESSAGE;
   const t = await r.text();
   try {
-    const j = JSON.parse(t);
+    const parsed = JSON.parse(t);
+    // Gemini a veces envuelve el error en una lista: [{ "error": { ... } }]
+    const j = Array.isArray(parsed) ? parsed[0] || {} : parsed;
     const msg = j.error?.message || j.error || t;
     return typeof msg === "string" ? msg : JSON.stringify(msg);
   } catch {
@@ -80,6 +86,8 @@ const RETRIES = 3;
 const RETRY_BASE_MS = 4000;
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 const retryable = (status) => status === 408 || status === 429 || status >= 500;
+// Con Gemini automático, si un modelo se queda sin cupo (429) o está saturado (5xx), se prueba el otro.
+const shouldSwitchModel = (e) => /\((429|5\d\d)\)/.test(e.message);
 
 // fetch con tiempo máximo y reintentos ante 429/5xx o caídas de red.
 // makeInit se llama en cada intento (un FormData o un body no se reutilizan entre intentos).
@@ -224,7 +232,7 @@ async function transcribeWithGemini(blob, settings, title) {
   try {
     raw = await geminiTranscribeWith(api, await resolveModel(api, { lite: true }), b64, prompt);
   } catch (e) {
-    if (api.model !== "auto" || !/\(429\)/.test(e.message)) throw e;
+    if (api.model !== "auto" || !shouldSwitchModel(e)) throw e;
     raw = await geminiTranscribeWith(api, await resolveModel(api), b64, prompt);
   }
   return parseTranscriptSegments(raw, audioDur);
@@ -285,8 +293,8 @@ export async function complete(settings, system, text, images = [], maxTokens = 
   try {
     return await completeWith(settings, await resolveModel(llmApi(settings)), system, text, images, maxTokens);
   } catch (e) {
-    // El modelo Flash gratuito tiene pocas peticiones al día: si se agotan, se usa Flash-Lite.
-    if (llm(settings).model !== "auto" || !/\(429\)/.test(e.message)) throw e;
+    // El modelo Flash gratuito tiene pocas peticiones al día y a veces se satura: se usa Flash-Lite.
+    if (llm(settings).model !== "auto" || !shouldSwitchModel(e)) throw e;
     const lite = await resolveModel(llmApi(settings), { lite: true });
     return completeWith(settings, lite, system, text, images, maxTokens);
   }

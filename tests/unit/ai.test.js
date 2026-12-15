@@ -64,6 +64,31 @@ describe("Gemini por la API compatible con OpenAI", () => {
     assert.equal(calls.at(-1), "gemini-3.5-flash-lite");
   });
 
+  test("si Flash está saturado (503) usa Flash-Lite", { timeout: 30000 }, async () => {
+    globalThis.fetch = async (url, init = {}) => {
+      if (url.endsWith("/models")) return ok({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash-lite" }] });
+      const model = JSON.parse(init.body).model;
+      calls.push(model);
+      if (model === "gemini-3.8-flash") {
+        return new Response(JSON.stringify([{ error: { code: 503, message: "high demand", status: "UNAVAILABLE" } }]), { status: 503 });
+      }
+      return ok({ choices: [{ message: { content: "desde lite" } }] });
+    };
+    const out = await complete(settings, "s", "t", [], 100);
+    assert.equal(out, "desde lite");
+    assert.equal(calls.at(-1), "gemini-3.5-flash-lite");
+  });
+
+  test("si todo está saturado da un mensaje claro, sin JSON crudo", { timeout: 60000 }, async () => {
+    globalThis.fetch = async (url) => {
+      if (url.endsWith("/models")) return ok({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash-lite" }] });
+      return new Response(JSON.stringify([{ error: { code: 503, message: "This model is currently experiencing high demand." } }]), { status: 503 });
+    };
+    const err = await complete(settings, "s", "t", [], 100).catch((e) => e);
+    assert.match(err.message, /saturad/);
+    assert.doesNotMatch(err.message, /[[{]/);
+  });
+
   test("con un modelo escrito a mano no consulta la lista ni cambia de modelo", async () => {
     globalThis.fetch = async (url, init = {}) => {
       calls.push(url);
