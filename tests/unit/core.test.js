@@ -339,6 +339,18 @@ describe("audio y transcripción de Gemini", () => {
     ]);
     assert.deepEqual(parseTranscriptSegments('{"segments":[]}', 10), []);
     assert.throws(() => parseTranscriptSegments("no hay json", 10), /no devolvió una transcripción válida/);
+    assert.throws(() => parseTranscriptSegments("", 10), /no devolvió una transcripción válida/);
+  });
+
+  test("parseTranscriptSegments rescata los segmentos completos de una respuesta cortada", async () => {
+    const { parseTranscriptSegments } = await import("../../extension/core.js");
+    // Gemini llegó al límite de tokens a mitad del tercer segmento.
+    const raw = '{"segments": [{"start": 0.0, "end": 5.5, "text": "Hola, \\"bienvenidos\\"."},' +
+      ' {"start": 5.5, "end": 11, "text": "Hoy vemos {perfiles}."}, {"start": 11, "end": 1';
+    assert.deepEqual(parseTranscriptSegments(raw, 60), [
+      { start: 0, end: 5.5, text: 'Hola, "bienvenidos".' },
+      { start: 5.5, end: 11, text: "Hoy vemos {perfiles}." },
+    ]);
   });
 });
 

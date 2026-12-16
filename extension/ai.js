@@ -1,7 +1,7 @@
 // Llamadas a las APIs de IA (transcripción y resumen).
 import {
   fmt, parseJson, INVALID_SUMMARY, normalizeSummary, transcriptText, spread, splitText, partialNotice, pickGeminiModel,
-  encodeWav, wavDuration, bytesToBase64, parseTranscriptSegments,
+  encodeWav, wavDuration, bytesToBase64, parseTranscriptSegments, INVALID_TRANSCRIPT,
 } from "./core.js";
 
 export const DEFAULT_SETTINGS = {
@@ -99,6 +99,8 @@ const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 const retryable = (status) => status === 408 || status === 429 || status >= 500;
 // Con Gemini automático, si un modelo se queda sin cupo (429) o está saturado (5xx), se prueba el otro.
 const shouldSwitchModel = (e) => /\((429|5\d\d)\)/.test(e.message);
+// Una transcripción ilegible (respuesta cortada, vacía o sin JSON) también merece otro modelo.
+const isInvalidTranscript = (e) => e.message === INVALID_TRANSCRIPT;
 
 // fetch con tiempo máximo y reintentos ante 429/5xx o caídas de red.
 // makeInit se llama en cada intento (un FormData o un body no se reutilizan entre intentos).
@@ -133,7 +135,7 @@ export async function transcribeBlob(blob, settings, contextPrompt = "") {
     return await transcribePrimary(blob, settings, contextPrompt);
   } catch (e) {
     // Si el servicio está saturado o sin cupo y hay clave de respaldo, transcribe NVIDIA.
-    if (!settings.nvidiaBackupKey || !shouldSwitchModel(e)) throw e;
+    if (!settings.nvidiaBackupKey || !(shouldSwitchModel(e) || isInvalidTranscript(e))) throw e;
     try {
       return await transcribeWithNvidia(blob, settings, contextPrompt);
     } catch (e2) {
@@ -255,21 +257,22 @@ async function chatAudioInput(blob, settings, title) {
   return { audioDur, b64: bytesToBase64(new Uint8Array(wav)), prompt: geminiTranscriptPrompt(settings, title, audioDur) };
 }
 
-const GEMINI_REASONING = { reasoning_effort: "low" };
+// Pensar poco y obligar a responder con JSON: menos respuestas con texto suelto o a medias.
+const GEMINI_STT_OPTIONS = { reasoning_effort: "low", response_format: { type: "json_object" } };
 
 async function transcribeWithGemini(blob, settings, title) {
   const api = stt(settings);
   const { audioDur, b64, prompt } = await chatAudioInput(blob, settings, title);
-  const run = async (model) => chatTranscribe(api, model, b64, prompt, GEMINI_REASONING, "Transcripción (Gemini)");
+  const run = async (model) =>
+    parseTranscriptSegments(await chatTranscribe(api, model, b64, prompt, GEMINI_STT_OPTIONS, "Transcripción (Gemini)"), audioDur);
   // Flash-Lite primero: el plan gratis le da muchas más peticiones al día que a Flash.
-  let raw;
+  // Si está saturado o su respuesta no se puede leer, se prueba con Flash.
   try {
-    raw = await run(await resolveModel(api, { lite: true }));
+    return await run(await resolveModel(api, { lite: true }));
   } catch (e) {
-    if (api.model !== "auto" || !shouldSwitchModel(e)) throw e;
-    raw = await run(await resolveModel(api));
+    if (api.model !== "auto" || !(shouldSwitchModel(e) || isInvalidTranscript(e))) throw e;
+    return run(await resolveModel(api));
   }
-  return parseTranscriptSegments(raw, audioDur);
 }
 
 // --------- transcripción de respaldo con NVIDIA ---------

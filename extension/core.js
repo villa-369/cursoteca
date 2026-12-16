@@ -355,10 +355,27 @@ export function bytesToBase64(bytes) {
 
 // Convierte la respuesta de Gemini en segmentos {start, end, text} con tiempos del audio.
 // Acepta segundos (número) o "mm:ss"; ordena, recorta al largo del audio y completa los finales que falten.
+export const INVALID_TRANSCRIPT = "Gemini no devolvió una transcripción válida.";
+
+// Si la respuesta se cortó a medias (límite de tokens) o trae basura, rescata los segmentos completos.
+const SEGMENT_OBJECT = /\{[^{}]*"text"\s*:\s*"(?:[^"\\]|\\.)*"[^{}]*\}/g;
+function salvageSegments(raw) {
+  const found = [];
+  for (const m of String(raw || "").matchAll(SEGMENT_OBJECT)) {
+    try { found.push(JSON.parse(m[0])); } catch { /* objeto roto: se descarta */ }
+  }
+  return found;
+}
+
 export function parseTranscriptSegments(raw, audioDur) {
-  let data;
-  try { data = parseJson(raw); } catch { throw new Error("Gemini no devolvió una transcripción válida."); }
-  const list = Array.isArray(data.segments) ? data.segments : [];
+  let list;
+  try {
+    const data = parseJson(raw);
+    list = Array.isArray(data.segments) ? data.segments : [];
+  } catch {
+    list = salvageSegments(raw);
+    if (!list.length) throw new Error(INVALID_TRANSCRIPT);
+  }
   const max = audioDur > 0 ? audioDur : Infinity;
   const clamp = (t) => Math.min(max, Math.max(0, t));
   const segs = list
