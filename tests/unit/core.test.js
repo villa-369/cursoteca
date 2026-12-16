@@ -212,6 +212,16 @@ describe("JSON del resumen", () => {
     assert.deepEqual(parseJson('```json\n{"title":"A"}\n```'), { title: "A" });
     assert.deepEqual(parseJson('Aquí tienes: {"title":"B"} ¡listo!'), { title: "B" });
   });
+  test("ignora el razonamiento que el modelo escribe antes de </think>", () => {
+    assert.deepEqual(parseJson('Pienso {que} el resumen...\n</think>\n{"title":"C"}'), { title: "C" });
+  });
+  test("repara saltos de línea sin escapar y comas sobrantes", () => {
+    const raw = '{"title":"D","summary":"### Tema\n- punto\tuno","steps":["a","b",],}';
+    assert.deepEqual(parseJson(raw), { title: "D", summary: "### Tema\n- punto\tuno", steps: ["a", "b"] });
+  });
+  test("no toca comas ni saltos dentro de un texto ya válido", () => {
+    assert.deepEqual(parseJson('{"t":"a,}b ,] c\\nd"}'), { t: "a,}b ,] c\nd" });
+  });
   test("error claro si no es JSON", () => {
     assert.throws(() => parseJson("lo siento, no puedo"), /no devolvió un resumen válido/);
     assert.throws(() => parseJson("[1,2]"), /no devolvió un resumen válido/);

@@ -2,7 +2,7 @@
 import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { pickGeminiModel } from "../../extension/core.js";
-import { complete, DEFAULT_SETTINGS } from "../../extension/ai.js";
+import { complete, summarizeLesson, DEFAULT_SETTINGS } from "../../extension/ai.js";
 
 describe("elegir modelo de Gemini", () => {
   const ids = [
@@ -331,5 +331,44 @@ describe("traducir la transcripción al idioma de los apuntes", () => {
     assert.match(prompt, /tradu\w+ al español/);
     assert.doesNotMatch(prompt, /no traduzcas/);
     assert.match(geminiTranscriptPrompt({ ...settings, translate: false }, "", 3), /no traduzcas/);
+  });
+});
+
+describe("resumen con JSON inválido", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+  const settings = { ...DEFAULT_SETTINGS, llmKey: "AIza-prueba" };
+  const lesson = { title: "Clase", duration: 60, transcript: [{ start: 0, end: 60, text: "hola" }] };
+  const models = () => new Response(JSON.stringify({ data: [{ id: "models/gemini-3.8-flash" }] }));
+
+  test("pide JSON estricto a Gemini y reintenta una vez si la respuesta no se puede leer", async () => {
+    const bodies = [];
+    globalThis.fetch = async (url, init = {}) => {
+      if (url.endsWith("/models")) return models();
+      bodies.push(JSON.parse(init.body));
+      const content = bodies.length === 1 ? "lo siento, aquí va: {roto" : '{"title":"Bien","tldr":"ok"}';
+      return new Response(JSON.stringify({ choices: [{ message: { content } }] }));
+    };
+    const s = await summarizeLesson(settings, lesson);
+    assert.equal(s.title, "Bien");
+    assert.equal(bodies.length, 2);
+    assert.deepEqual(bodies[0].response_format, { type: "json_object" });
+    assert.match(bodies[1].messages[1].content, /no era un JSON válido/);
+  });
+
+  test("si el reintento también falla, muestra el error claro", async () => {
+    globalThis.fetch = async (url) => {
+      if (url.endsWith("/models")) return models();
+      return new Response(JSON.stringify({ choices: [{ message: { content: "nada" } }] }));
+    };
+    await assert.rejects(summarizeLesson(settings, lesson), /no devolvió un resumen válido/);
+  });
+
+  test("avisa si la respuesta se cortó por largo", async () => {
+    globalThis.fetch = async (url) => {
+      if (url.endsWith("/models")) return models();
+      return new Response(JSON.stringify({ choices: [{ message: { content: '{"title":"a' }, finish_reason: "length" }] }));
+    };
+    await assert.rejects(summarizeLesson(settings, lesson), /se cortó/);
   });
 });

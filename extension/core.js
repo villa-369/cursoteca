@@ -231,18 +231,45 @@ export function toMarkdown(lesson, { withTranscript = true, withChat = true } = 
 }
 
 // ---------- JSON del resumen ----------
+export const INVALID_SUMMARY = "La IA no devolvió un resumen válido. Prueba «Regenerar resumen».";
+
 export function parseJson(raw) {
-  const text = String(raw || "");
+  // Algunos modelos escriben su razonamiento y cierran con </think> (sin la etiqueta de apertura).
+  const text = String(raw || "").split("</think>").at(-1);
   const fenced = text.match(/```(?:json)?\s*(\{[\s\S]*\})\s*```/);
   const start = text.indexOf("{"), end = text.lastIndexOf("}");
   const candidate = fenced ? fenced[1] : start >= 0 && end > start ? text.slice(start, end + 1) : "";
-  try {
-    const parsed = JSON.parse(candidate);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("no es un objeto");
-    return parsed;
-  } catch {
-    throw new Error("La IA no devolvió un resumen válido. Prueba «Regenerar resumen».");
+  for (const attempt of [candidate, repairJson(candidate)]) {
+    try {
+      const parsed = JSON.parse(attempt);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+    } catch { /* se prueba la versión reparada */ }
   }
+  throw new Error(INVALID_SUMMARY);
+}
+
+// Arregla los fallos típicos de los modelos: saltos de línea o tabuladores sin escapar dentro
+// de los textos y comas sobrantes antes de } o ]. No toca lo que está dentro de un texto.
+function repairJson(s) {
+  const ESCAPES = { "\n": "\\n", "\r": "\\r", "\t": "\\t" };
+  let out = "", inString = false, escaped = false;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') inString = false;
+      out += ESCAPES[c] ?? c;
+      continue;
+    }
+    if (c === '"') inString = true;
+    if (c === ",") {
+      const next = s.slice(i + 1).match(/^\s*([}\]])/);
+      if (next) continue;
+    }
+    out += c;
+  }
+  return out;
 }
 
 const toNum = (v) => {

@@ -1,6 +1,6 @@
 // Llamadas a las APIs de IA (transcripción y resumen).
 import {
-  fmt, parseJson, normalizeSummary, transcriptText, spread, splitText, partialNotice, pickGeminiModel,
+  fmt, parseJson, INVALID_SUMMARY, normalizeSummary, transcriptText, spread, splitText, partialNotice, pickGeminiModel,
   encodeWav, wavDuration, bytesToBase64, parseTranscriptSegments,
 } from "./core.js";
 
@@ -40,7 +40,7 @@ export const STT_PRESETS = {
 export const LLM_PRESETS = {
   gemini: {
     base: "https://generativelanguage.googleapis.com/v1beta/openai", model: "auto", label: "Gemini (Google, gratis)",
-    vision: true, reasoning: { reasoning_effort: "low" },
+    vision: true, reasoning: { reasoning_effort: "low" }, jsonMode: true,
   },
   // Llama 3.3 70B se retiró el 25/08/2026; Nemotron 3.5 Super VL es gratis y lee capturas.
   nvidia: {
@@ -48,7 +48,7 @@ export const LLM_PRESETS = {
     vision: true, reasoning: { chat_template_kwargs: { enable_thinking: true, low_effort: true } },
   },
   anthropic: { base: "https://api.anthropic.com/v1", model: "claude-sonnet-5-5", label: "Claude (Anthropic)", vision: true },
-  openai: { base: "https://api.openai.com/v1", model: "gpt-4o-mini", label: "OpenAI", vision: true },
+  openai: { base: "https://api.openai.com/v1", model: "gpt-4o-mini", label: "OpenAI", vision: true, jsonMode: true },
   groq: { base: "https://api.groq.com/openai/v1", model: "llama-3.3-70b-versatile", label: "Groq (gratis, solo clases cortas)", vision: false },
   custom: { base: "http://localhost:11434/v1", model: "llama3.1", label: "Ollama / otro compatible", vision: false },
 };
@@ -66,6 +66,7 @@ const llm = (s) => ({
   model: s.llmModel || LLM_PRESETS[s.llmProvider]?.model,
   vision: LLM_PRESETS[s.llmProvider]?.vision ?? false,
   reasoning: LLM_PRESETS[s.llmProvider]?.reasoning ?? null,
+  jsonMode: LLM_PRESETS[s.llmProvider]?.jsonMode ?? false,
 });
 
 export function missingSettings(s) {
@@ -299,7 +300,7 @@ export async function translateSegments(settings, segments) {
   try {
     const api = llmApi(settings);
     const model = await resolveModel(api, { lite: true });
-    const raw = await completeWith(settings, model, system, text, [], TRANSLATE_MAX_TOKENS);
+    const raw = await completeWith(settings, model, system, text, [], TRANSLATE_MAX_TOKENS, { json: true });
     const texts = parseJson(raw).texts;
     const valid = Array.isArray(texts) && texts.length === segments.length && texts.every((t) => typeof t === "string" && t.trim());
     if (!valid) throw new Error("la traducción no tiene el mismo número de frases");
@@ -335,28 +336,29 @@ async function resolveModel(api, { lite = false } = {}) {
 
 const llmApi = (s) => ({ ...llm(s), key: llmKeyOf(s) });
 
-export async function complete(settings, system, text, images = [], maxTokens = 4000) {
+// opts.json: se espera un objeto JSON (se pide en modo estricto si el servicio lo permite).
+export async function complete(settings, system, text, images = [], maxTokens = 4000, opts = {}) {
   try {
-    return await completeWithLite(settings, system, text, images, maxTokens);
+    return await completeWithLite(settings, system, text, images, maxTokens, opts);
   } catch (e) {
     const backup = nvidiaBackup(settings);
     if (!backup || !shouldSwitchModel(e)) throw e;
     try {
-      return await completeWith(backup, LLM_PRESETS.nvidia.model, system, text, images, maxTokens);
+      return await completeWith(backup, LLM_PRESETS.nvidia.model, system, text, images, maxTokens, opts);
     } catch (e2) {
       throw new Error(`${e.message} Tampoco respondió el respaldo de NVIDIA: ${e2.message}`);
     }
   }
 }
 
-async function completeWithLite(settings, system, text, images, maxTokens) {
+async function completeWithLite(settings, system, text, images, maxTokens, opts) {
   try {
-    return await completeWith(settings, await resolveModel(llmApi(settings)), system, text, images, maxTokens);
+    return await completeWith(settings, await resolveModel(llmApi(settings)), system, text, images, maxTokens, opts);
   } catch (e) {
     // El modelo Flash gratuito tiene pocas peticiones al día y a veces se satura: se usa Flash-Lite.
     if (llm(settings).model !== "auto" || !shouldSwitchModel(e)) throw e;
     const lite = await resolveModel(llmApi(settings), { lite: true });
-    return completeWith(settings, lite, system, text, images, maxTokens);
+    return completeWith(settings, lite, system, text, images, maxTokens, opts);
   }
 }
 
@@ -366,8 +368,10 @@ function nvidiaBackup(settings) {
   return { ...settings, llmProvider: "nvidia", llmKey: settings.nvidiaBackupKey, llmModel: "", llmBase: "" };
 }
 
-async function completeWith(settings, model, system, text, images, maxTokens) {
-  const { base, vision, reasoning } = llm(settings);
+const TRUNCATED = "La respuesta de la IA se cortó por ser demasiado larga. Prueba «Regenerar resumen» o elige otro modelo en Ajustes.";
+
+async function completeWith(settings, model, system, text, images, maxTokens, opts = {}) {
+  const { base, vision, reasoning, jsonMode } = llm(settings);
   const imgs = vision ? images : [];
   if (settings.llmProvider === "anthropic") {
     const content = imgs.map((d) => ({
@@ -386,6 +390,7 @@ async function completeWith(settings, model, system, text, images, maxTokens) {
       body: JSON.stringify({ model, max_tokens: maxTokens, system, messages: [{ role: "user", content }] }),
     }), { label: "Claude", timeoutMs: LLM_TIMEOUT_MS });
     const j = await r.json();
+    if (opts.json && j.stop_reason === "max_tokens") throw new Error(TRUNCATED);
     return (j.content || []).filter((b) => b.type === "text").map((b) => b.text).join("");
   }
   const user = imgs.length
@@ -401,19 +406,23 @@ async function completeWith(settings, model, system, text, images, maxTokens) {
       model,
       max_tokens: reasoning ? maxTokens + THINKING_EXTRA_TOKENS : maxTokens,
       ...(reasoning || {}),
+      ...(opts.json && jsonMode ? { response_format: { type: "json_object" } } : {}),
       messages: [{ role: "system", content: system }, { role: "user", content: user }],
     }),
   }), { label: "IA", timeoutMs: LLM_TIMEOUT_MS });
   const j = await r.json();
+  if (opts.json && j.choices?.[0]?.finish_reason === "length") throw new Error(TRUNCATED);
   return stripThinking(j.choices?.[0]?.message?.content || "");
 }
 
 // Algunos modelos escriben su razonamiento en <think>…</think> antes de la respuesta.
-const stripThinking = (text) => text.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+// A veces llega solo el cierre </think> (la apertura iba en la plantilla): se quita todo lo anterior.
+const stripThinking = (text) => text.replace(/<think>[\s\S]*?<\/think>/g, "").split("</think>").at(-1).trim();
 
 // --------- resumen de la clase ---------
 export const MAX_SINGLE = 150000; // caracteres de transcripción que caben en una sola llamada
 const MAX_FRAMES_TO_MODEL = 12;
+const SUMMARY_MAX_TOKENS = 8000;
 
 const SYSTEM = (lang) => `Eres un asistente que toma apuntes de clases grabadas (cursos online), al estilo de Fathom.
 Recibes la transcripción del profesor con marcas de tiempo [mm:ss] y, a veces, capturas de lo que se veía en el video.
@@ -459,8 +468,15 @@ export async function summarizeLesson(settings, lesson, frames = []) {
     text = "APUNTES POR TRAMOS (la clase era muy larga):\n\n" + notes.join("\n\n---\n\n");
   }
   const fr = spread(frames, MAX_FRAMES_TO_MODEL);
-  const raw = await complete(settings, SYSTEM(lang), buildSummaryPrompt(lesson, text, fr), fr.map((f) => f.dataUrl), 8000);
-  return normalizeSummary(parseJson(raw));
+  const prompt = buildSummaryPrompt(lesson, text, fr);
+  const ask = (p) => complete(settings, SYSTEM(lang), p, fr.map((f) => f.dataUrl), SUMMARY_MAX_TOKENS, { json: true });
+  try {
+    return normalizeSummary(parseJson(await ask(prompt)));
+  } catch (e) {
+    if (e.message !== INVALID_SUMMARY) throw e;
+    // Un JSON roto suele ser un fallo puntual del modelo: se pide otra vez, una sola.
+    return normalizeSummary(parseJson(await ask(`${prompt}\n\nIMPORTANTE: tu respuesta anterior no era un JSON válido. Responde SOLO con el objeto JSON, sin texto antes ni después.`)));
+  }
 }
 
 export async function askLesson(settings, lesson, question) {
