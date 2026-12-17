@@ -147,6 +147,48 @@ describe("NVIDIA como respaldo de Gemini", () => {
   });
 });
 
+describe("la IA tarda demasiado en responder", () => {
+  const realFetch = globalThis.fetch;
+  afterEach(() => { globalThis.fetch = realFetch; });
+  const settings = { ...DEFAULT_SETTINGS, llmKey: "AIza-prueba", nvidiaBackupKey: "nvapi-respaldo" };
+  const models = () => new Response(JSON.stringify({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash-lite" }] }));
+  // Lo mismo que pasa cuando se cumple el tiempo máximo y se corta la petición.
+  const timeout = () => Promise.reject(Object.assign(new Error("This operation was aborted"), { name: "AbortError" }));
+
+  test("no se vuelve a esperar al mismo modelo: pasa a Flash-Lite", async () => {
+    const asked = [];
+    globalThis.fetch = async (url, init = {}) => {
+      if (url.endsWith("/models")) return models();
+      const { model } = JSON.parse(init.body);
+      asked.push(model);
+      if (model === "gemini-3.8-flash") return timeout();
+      return new Response(JSON.stringify({ choices: [{ message: { content: "desde lite" } }] }));
+    };
+    assert.equal(await complete(settings, "s", "t"), "desde lite");
+    assert.deepEqual(asked, ["gemini-3.8-flash", "gemini-3.5-flash-lite"]);
+  });
+
+  test("si Gemini no responde a tiempo, responde NVIDIA", async () => {
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      if (url.endsWith("/models")) return models();
+      urls.push(url);
+      if (url.includes("generativelanguage")) return timeout();
+      return new Response(JSON.stringify({ choices: [{ message: { content: "desde nvidia" } }] }));
+    };
+    assert.equal(await complete(settings, "s", "t"), "desde nvidia");
+    assert.equal(urls.length, 3); // Flash, Flash-Lite y NVIDIA, una vez cada uno
+  });
+
+  test("sin respaldo, el error llega tras un solo intento y dice qué hacer", async () => {
+    let calls = 0;
+    globalThis.fetch = async () => { calls++; return timeout(); };
+    const s = { ...DEFAULT_SETTINGS, llmProvider: "nvidia", llmKey: "nvapi" };
+    await assert.rejects(complete(s, "s", "t"), /tardó demasiado en responder \(más de 3 min\).*vuelve a intentarlo/);
+    assert.equal(calls, 1);
+  });
+});
+
 describe("NVIDIA como respaldo al transcribir", () => {
   const realFetch = globalThis.fetch;
   afterEach(() => { globalThis.fetch = realFetch; });

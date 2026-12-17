@@ -97,12 +97,14 @@ const RETRIES = 3;
 const RETRY_BASE_MS = 4000;
 const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 const retryable = (status) => status === 408 || status === 429 || status >= 500;
-// Con Gemini automático, si un modelo se queda sin cupo (429) o está saturado (5xx), se prueba el otro.
-const shouldSwitchModel = (e) => /\((429|5\d\d)\)/.test(e.message);
+// Con Gemini automático, si un modelo se queda sin cupo (429), está saturado (5xx) o no responde a tiempo,
+// se prueba el otro.
+const shouldSwitchModel = (e) => e.timeout || /\((429|5\d\d)\)/.test(e.message);
 // Una transcripción ilegible (respuesta cortada, vacía o sin JSON) también merece otro modelo.
 const isInvalidTranscript = (e) => e.message === INVALID_TRANSCRIPT;
 
-// fetch con tiempo máximo y reintentos ante 429/5xx o caídas de red.
+// fetch con tiempo máximo y reintentos ante 429/5xx o caídas de red. Si se agota el tiempo no se reintenta:
+// esperar otra vez al mismo modelo multiplicaría la espera, y quien llama puede probar otro modelo.
 // makeInit se llama en cada intento (un FormData o un body no se reutilizan entre intentos).
 async function fetchWithRetry(url, makeInit, { label, timeoutMs }) {
   let lastErr;
@@ -117,14 +119,21 @@ async function fetchWithRetry(url, makeInit, { label, timeoutMs }) {
       if (!retryable(r.status)) throw lastErr;
     } catch (e) {
       if (e === lastErr) throw e;
-      lastErr = new Error(e.name === "AbortError"
-        ? `${label}: el servicio tardó demasiado en responder.`
-        : `${label}: no se pudo conectar (${e.message}). Revisa tu conexión o la URL del servicio.`);
+      if (e.name === "AbortError") throw timeoutError(label, timeoutMs);
+      lastErr = new Error(`${label}: no se pudo conectar (${e.message}). Revisa tu conexión o la URL del servicio.`);
     } finally {
       clearTimeout(timer);
     }
   }
   throw lastErr;
+}
+
+function timeoutError(label, timeoutMs) {
+  const limit = timeoutMs >= 60000 ? `${Math.round(timeoutMs / 60000)} min` : `${Math.round(timeoutMs / 1000)} s`;
+  const err = new Error(`${label}: el servicio tardó demasiado en responder (más de ${limit}). `
+    + "Suele pasar en horas pico: espera unos minutos y vuelve a intentarlo.");
+  err.timeout = true;
+  return err;
 }
 
 // --------- transcripción de un tramo de audio ---------
