@@ -507,7 +507,6 @@ export function courseMarkdown(course, lessons) {
   const [group] = groupLibrary(lessons.map((l) => ({ ...l, course, title: displayTitle(l) })));
   const modules = group?.modules || [];
   const showModules = modules.some((m) => m.module);
-  const numbered = (l) => (l.order ? `${l.order}. ` : "");
   const out = [`# ${course}`, "", "## Índice", ""];
   for (const m of modules) {
     if (showModules) out.push(`- **${moduleLabel(m.module, m.moduleOrder)}**`);
@@ -516,12 +515,27 @@ export function courseMarkdown(course, lessons) {
   out.push("");
   for (const m of modules) {
     if (showModules) out.push(`## ${moduleLabel(m.module, m.moduleOrder)}`, "");
-    for (const l of m.lessons) {
-      // Se quita el título de la clase y se bajan dos niveles los encabezados para que cuelguen del módulo.
-      const body = toMarkdown(l, { withTranscript: false }).split("\n").slice(1)
-        .map((line) => (/^#{1,4} /.test(line) ? `##${line}` : line));
-      out.push(`### ${numbered(l)}${l.title}`, ...body);
-    }
+    for (const l of m.lessons) out.push(...lessonNotes(l, 3));
   }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n");
+}
+
+// Una clase dentro de un archivo de varias: su título con el nivel pedido y, debajo, sus apuntes
+// (resumen y chat, sin transcripción) con los encabezados bajados para que cuelguen de ese título.
+function lessonNotes(l, level) {
+  const shift = "#".repeat(level - 1);
+  const body = toMarkdown(l, { withTranscript: false }).split("\n").slice(1)
+    .map((line) => (/^#{1,4} /.test(line) ? `${shift}${line}` : line));
+  return [`${"#".repeat(level)} ${l.order ? `${l.order}. ` : ""}${l.title}`, ...body];
+}
+
+// Apuntes de un solo módulo de un curso: índice de sus clases y cada clase con su resumen y su chat.
+export function moduleMarkdown(course, module, lessons) {
+  const [group] = groupLibrary(lessons.filter((l) => (l.module || "") === module)
+    .map((l) => ({ ...l, course, title: displayTitle(l) })));
+  const m = group?.modules[0] || { module, moduleOrder: null, lessons: [] };
+  const out = [`# ${moduleLabel(m.module, m.moduleOrder)}`, "", `Curso: **${course}**`, "", "## Índice", ""];
+  out.push(...m.lessons.map((l) => `${l.order ? `${l.order}.` : "-"} ${l.title}`), "");
+  for (const l of m.lessons) out.push(...lessonNotes(l, 2));
   return out.join("\n").replace(/\n{3,}/g, "\n\n");
 }

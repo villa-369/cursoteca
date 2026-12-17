@@ -455,6 +455,15 @@ try {
     assert.match(md, /## Módulo 2 · Cierre y ventas\n\n### 1\. Lección 1[\s\S]*#### Resumen[\s\S]*## Módulo 3 · Fundamentos\n\n### 2\. Precio sin regateo/);
     assert.ok(!md.includes("Transcripción"), "el curso completo no lleva transcripciones");
 
+    const dlMod = panel.waitForEvent("download");
+    await panel.click(`${sec} button[data-act="export-module"][data-module="Fundamentos"]`);
+    const modDownload = await dlMod;
+    assert.equal(modDownload.suggestedFilename(), "Curso de prueba - Módulo 3 Fundamentos.md");
+    const modMd = fs.readFileSync(await modDownload.path(), "utf8");
+    assert.match(modMd, /^# Módulo 3 · Fundamentos\n\nCurso: \*\*Curso de prueba\*\*\n\n## Índice\n\n2\. Precio sin regateo/);
+    assert.match(modMd, /## 2\. Precio sin regateo/);
+    assert.ok(!modMd.includes("Lección 1"), "el módulo solo lleva sus clases");
+
     await panel.click('#library li[data-key*="leccion-2"]');
     await panel.waitForSelector("#viewLesson:not([hidden]) #result:not([hidden])");
   });

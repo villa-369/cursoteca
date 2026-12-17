@@ -1,7 +1,7 @@
 // Panel lateral de Cursoteca
 import {
   fmt, parseTs, parseClock, lessonKey, hashKey, covered, coveragePct, firstGap, addInterval, toMarkdown,
-  groupLibrary, courseMarkdown, suggestPlacement, nextOrder, UNCLASSIFIED, displayTitle,
+  groupLibrary, courseMarkdown, moduleMarkdown, suggestPlacement, nextOrder, UNCLASSIFIED, displayTitle,
   moduleLabel, nextModuleOrder, moduleOrderOf,
 } from "./core.js";
 import { esc, linkTimes, mdToHtml, summaryHtml } from "./render.js";
@@ -315,7 +315,7 @@ $("#copyBtn").onclick = async () => {
   catch { toast("No se pudo copiar"); }
 };
 function downloadMarkdown(title, text) {
-  const name = String(title || "").replace(/[^\p{L}\p{N} _.-]/gu, "").trim().slice(0, 80) || "clase";
+  const name = String(title || "").replace(/[^\p{L}\p{N} _.-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 80) || "clase";
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
   a.download = name + ".md";
@@ -456,7 +456,8 @@ function courseSection(g, searching) {
   const modules = g.modules.map((m) => `
       ${isCourse && m.module ? `<div class="module-h">${esc(moduleLabel(m.module, m.moduleOrder))}
         <button class="mini" data-act="number-module" data-module="${esc(m.module)}" title="Cambiar el número del módulo">#</button>
-        <button class="mini" data-act="rename-module" data-module="${esc(m.module)}" title="Cambiar el nombre del módulo">✏️</button></div>` : ""}
+        <button class="mini" data-act="rename-module" data-module="${esc(m.module)}" title="Cambiar el nombre del módulo">✏️</button>
+        <button class="mini" data-act="export-module" data-module="${esc(m.module)}" title="Descargar los apuntes de este módulo">⬇ .md</button></div>` : ""}
       <ul class="library">${m.lessons.map(libraryItem).join("")}</ul>`).join("");
   return `<section class="course${closed ? " closed" : ""}" data-course="${esc(g.course)}">
     <div class="course-h" data-act="fold"><span class="fold">${closed ? "▸" : "▾"}</span><span class="cname">${esc(g.course)}</span>
@@ -500,14 +501,32 @@ $("#libFold").onclick = async () => {
   renderLibrary();
 };
 
-async function exportCourse(course) {
-  const keys = (await getIndex()).filter((x) => x.course === course).map((x) => lid(x.key));
+// Clases guardadas de un curso o, si se indica, de uno de sus módulos.
+async function storedLessons(course, module) {
+  const keys = (await getIndex())
+    .filter((x) => x.course === course && (module == null || (x.module || "") === module)).map((x) => lid(x.key));
   const stored = await chrome.storage.local.get(keys);
-  const lessons = keys.map((k) => stored[k]).filter(Boolean);
+  return keys.map((k) => stored[k]).filter(Boolean);
+}
+
+function downloadedToast(what, lessons) {
+  const missing = lessons.filter((l) => !l.summary).length;
+  toast(missing ? `${what} descargado. ${missing} ${missing === 1 ? "clase aún no tiene" : "clases aún no tienen"} resumen.` : `${what} descargado`);
+}
+
+async function exportCourse(course) {
+  const lessons = await storedLessons(course);
   if (!lessons.length) return toast("Este curso no tiene clases guardadas.");
   downloadMarkdown(course, courseMarkdown(course, lessons));
-  const missing = lessons.filter((l) => !l.summary).length;
-  toast(missing ? `Curso descargado. ${missing} ${missing === 1 ? "clase aún no tiene" : "clases aún no tienen"} resumen.` : "Curso descargado");
+  downloadedToast("Curso", lessons);
+}
+
+async function exportModule(course, module) {
+  const lessons = await storedLessons(course, module);
+  if (!lessons.length) return toast("Este módulo no tiene clases guardadas.");
+  const order = lessons.find((l) => l.moduleOrder)?.moduleOrder ?? null;
+  downloadMarkdown(`${course} - ${moduleLabel(module, order)}`, moduleMarkdown(course, module, lessons));
+  downloadedToast("Módulo", lessons);
 }
 
 async function renameFromLibrary(course, module) {
@@ -535,6 +554,7 @@ $("#library").onclick = async (e) => {
   const section = e.target.closest("section.course");
   const course = section?.dataset.course;
   if (act?.dataset.act === "export-course") return exportCourse(course);
+  if (act?.dataset.act === "export-module") return exportModule(course, act.dataset.module);
   if (act?.dataset.act === "rename-course") return renameFromLibrary(course);
   if (act?.dataset.act === "rename-module") return renameFromLibrary(course, act.dataset.module);
   if (act?.dataset.act === "number-module") return numberModule(course, act.dataset.module);

@@ -494,3 +494,30 @@ describe("número de módulo", async () => {
     assert.match(md, /- \*\*Módulo 1 · Bases\*\*/);
   });
 });
+
+describe("Markdown de un módulo", async () => {
+  const { moduleMarkdown } = await import("../../extension/core.js");
+  const mk = (key, module, order, title) => ({
+    key, url: `https://x.com/${key}`, title, module, moduleOrder: 1, order, course: "Meta Ads",
+    transcript: [{ start: 0, end: 3, text: "texto literal" }],
+    summary: normalizeSummary({ title, tldr: `Idea de ${title}`, summary: "### Tema\nDetalle", chapters: [{ start: 0, title: "Intro" }] }),
+    chat: [{ role: "user", text: "¿Y esto?" }, { role: "assistant", text: "Así [00:01]." }],
+  });
+
+  test("solo el módulo: título con curso, índice y cada clase en orden, sin transcripción", () => {
+    const md = moduleMarkdown("Meta Ads", "Bases", [mk("b", "Bases", 2, "Eventos"), mk("a", "Bases", 1, "Píxel")]);
+    assert.ok(md.startsWith("# Módulo 1 · Bases\n\nCurso: **Meta Ads**\n"), md.slice(0, 80));
+    assert.match(md, /## Índice\n\n1\. Píxel\n2\. Eventos\n/);
+    const order = ["## 1. Píxel", "## 2. Eventos"].map((h) => md.indexOf(h));
+    assert.ok(order.every((p, i) => p >= 0 && (i === 0 || p > order[i - 1])), JSON.stringify(order));
+    assert.match(md, /\n### Resumen/);
+    assert.match(md, /\n#### Tema/); // los subtítulos del resumen bajan un nivel
+    assert.match(md, /\n### Preguntas a Cursoteca/);
+    assert.ok(!md.includes("texto literal"));
+  });
+
+  test("ignora clases de otros módulos", () => {
+    const md = moduleMarkdown("Meta Ads", "Bases", [mk("a", "Bases", 1, "Píxel"), mk("c", "Otro", 1, "Ajena")]);
+    assert.ok(!md.includes("Ajena"));
+  });
+});

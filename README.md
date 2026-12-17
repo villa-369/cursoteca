@@ -140,6 +140,8 @@ Debajo del título de cada clase guardada aparece **＋ Asignar a un curso**. Ah
   cursos. Cursoteca recuerda lo que plegaste y el curso elegido.
 - **⬇ .md** junto al curso descarga **todo el curso en un solo archivo**: un índice y, por módulo, cada clase
   con su resumen y sus preguntas a Cursoteca. No lleva las transcripciones; están en el .md de cada clase.
+- **⬇ .md** junto a un módulo descarga **solo ese módulo**: un índice de sus clases y cada una con su resumen y
+  sus preguntas a Cursoteca, también sin transcripciones.
 
 ### Consejos
 
