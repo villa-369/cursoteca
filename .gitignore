@@ -8,3 +8,6 @@ cloud/.wrangler/
 cloud/.dev.vars
 cloud/.clave-cursoteca.txt
 tests/cloud/.work/
+
+# Extensión empaquetada
+dist/
