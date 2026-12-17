@@ -139,9 +139,9 @@ Debajo del título de cada clase guardada aparece **＋ Asignar a un curso**. Ah
 - Arriba, el filtro **Todos los cursos** permite ver un solo curso, y **Plegar todo** deja solo la lista de
   cursos. Cursoteca recuerda lo que plegaste y el curso elegido.
 - **⬇ .md** junto al curso descarga **todo el curso en un solo archivo**: un índice y, por módulo, cada clase
-  con su resumen y sus preguntas a Cursoteca. No lleva las transcripciones; están en el .md de cada clase.
+  con su resumen, sus preguntas a Cursoteca y su transcripción.
 - **⬇ .md** junto a un módulo descarga **solo ese módulo**: un índice de sus clases y cada una con su resumen y
-  sus preguntas a Cursoteca, también sin transcripciones.
+  sus preguntas a Cursoteca y su transcripción.
 
 ### Consejos
 

@@ -501,8 +501,7 @@ export function groupLibrary(entries) {
 }
 
 
-// Apuntes de todo el curso en un solo Markdown: índice y, por módulo, cada clase con su resumen y su chat.
-// Sin transcripciones, para que se lea como un libro de apuntes (cada clase tiene su propio .md completo).
+// Apuntes de todo el curso en un solo Markdown: índice y, por módulo, cada clase con su resumen, su chat y su transcripción.
 export function courseMarkdown(course, lessons) {
   const [group] = groupLibrary(lessons.map((l) => ({ ...l, course, title: displayTitle(l) })));
   const modules = group?.modules || [];
@@ -521,15 +520,15 @@ export function courseMarkdown(course, lessons) {
 }
 
 // Una clase dentro de un archivo de varias: su título con el nivel pedido y, debajo, sus apuntes
-// (resumen y chat, sin transcripción) con los encabezados bajados para que cuelguen de ese título.
+// (resumen, chat y transcripción) con los encabezados bajados para que cuelguen de ese título.
 function lessonNotes(l, level) {
   const shift = "#".repeat(level - 1);
-  const body = toMarkdown(l, { withTranscript: false }).split("\n").slice(1)
+  const body = toMarkdown(l).split("\n").slice(1)
     .map((line) => (/^#{1,4} /.test(line) ? `${shift}${line}` : line));
   return [`${"#".repeat(level)} ${l.order ? `${l.order}. ` : ""}${l.title}`, ...body];
 }
 
-// Apuntes de un solo módulo de un curso: índice de sus clases y cada clase con su resumen y su chat.
+// Apuntes de un solo módulo de un curso: índice de sus clases y cada clase con su resumen, su chat y su transcripción.
 export function moduleMarkdown(course, module, lessons) {
   const [group] = groupLibrary(lessons.filter((l) => (l.module || "") === module)
     .map((l) => ({ ...l, course, title: displayTitle(l) })));

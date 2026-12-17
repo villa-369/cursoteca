@@ -412,7 +412,7 @@ describe("cursos y módulos", async () => {
     assert.deepEqual(g[2].modules[0].lessons.map((l) => l.key), ["e"]);
   });
 
-  test("Markdown del curso completo: índice y cada clase dentro de su módulo, sin transcripción", () => {
+  test("Markdown del curso completo: índice y cada clase dentro de su módulo, con transcripción", () => {
     const mk = (key, module, order, title) => ({
       key, url: `https://x.com/${key}`, title, module, order, course: "Meta Ads",
       transcript: [{ start: 0, end: 3, text: "texto literal" }],
@@ -427,7 +427,7 @@ describe("cursos y módulos", async () => {
     assert.match(md, /#### Resumen/);
     assert.match(md, /##### Tema/); // los subtítulos del resumen bajan de nivel
     assert.match(md, /#### Preguntas a Cursoteca/);
-    assert.ok(!md.includes("texto literal"));
+    assert.match(md, /#### Transcripción\n\n\[00:00\] texto literal/);
   });
 });
 
@@ -504,7 +504,7 @@ describe("Markdown de un módulo", async () => {
     chat: [{ role: "user", text: "¿Y esto?" }, { role: "assistant", text: "Así [00:01]." }],
   });
 
-  test("solo el módulo: título con curso, índice y cada clase en orden, sin transcripción", () => {
+  test("solo el módulo: título con curso, índice y cada clase en orden, con transcripción", () => {
     const md = moduleMarkdown("Meta Ads", "Bases", [mk("b", "Bases", 2, "Eventos"), mk("a", "Bases", 1, "Píxel")]);
     assert.ok(md.startsWith("# Módulo 1 · Bases\n\nCurso: **Meta Ads**\n"), md.slice(0, 80));
     assert.match(md, /## Índice\n\n1\. Píxel\n2\. Eventos\n/);
@@ -513,7 +513,7 @@ describe("Markdown de un módulo", async () => {
     assert.match(md, /\n### Resumen/);
     assert.match(md, /\n#### Tema/); // los subtítulos del resumen bajan un nivel
     assert.match(md, /\n### Preguntas a Cursoteca/);
-    assert.ok(!md.includes("texto literal"));
+    assert.match(md, /\n### Transcripción\n\n\[00:00\] texto literal/);
   });
 
   test("ignora clases de otros módulos", () => {
