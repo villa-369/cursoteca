@@ -19,7 +19,7 @@ audio del video** (la voz del profesor, nunca tu micrófono) y te entrega:
 - **Organización por curso y módulo**: cada clase con su curso, módulo numerado y número de clase. Las
   clases nuevas del mismo curso se clasifican solas.
 - **Clases en otro idioma**: transcripción y resumen traducidos al español (o al idioma que elijas).
-- **Exportar a Markdown** (Notion, Obsidian, Google Docs) una clase o **un curso completo** en un solo archivo.
+- **Exportar a Markdown** (Notion, Obsidian, Google Docs) una clase, **un módulo** o **un curso completo** en un solo archivo.
 
 Funciona con servicios de IA **gratuitos y sin tarjeta** (Gemini de Google y Groq). Tus claves y tus apuntes se
 quedan en tu navegador.
@@ -32,14 +32,21 @@ quedan en tu navegador.
 
 ## Instalación (2 minutos)
 
-1. Descarga el proyecto: en esta página de GitHub pulsa **Code → Download ZIP** y descomprímelo, o usa
-   `git clone https://github.com/villa-369/cursoteca.git`. Déjalo en un lugar fijo de tu computadora: si
-   mueves o borras la carpeta, Chrome deja de encontrar la extensión y tus apuntes.
+1. Descarga la última versión desde **[Releases](https://github.com/villa-369/cursoteca/releases/latest)**:
+   el archivo `cursoteca-X.Y.Z.zip`, por ejemplo
+   [cursoteca-1.4.0.zip](https://github.com/villa-369/cursoteca/releases/download/v1.4.0/cursoteca-1.4.0.zip).
+   Descomprímelo en un lugar fijo de tu computadora: si mueves o borras la carpeta, Chrome deja de encontrar
+   la extensión y tus apuntes.
 2. En Chrome (o Edge / Brave), abre `chrome://extensions`.
 3. Activa **Modo de desarrollador** (arriba a la derecha).
-4. Pulsa **Cargar descomprimida** y elige la subcarpeta **`extension`**, no la carpeta raíz.
-   La raíz contiene las pruebas y `node_modules`, y Chrome no la carga.
+4. Pulsa **Cargar descomprimida** y elige la carpeta que descomprimiste (la que tiene `manifest.json`).
 5. Fija el icono de Cursoteca en la barra: pulsa el icono de la pieza de rompecabezas y luego la chincheta.
+
+**Actualizar a una versión nueva:** descarga el zip nuevo, reemplaza el contenido de la misma carpeta y pulsa ↻
+en la tarjeta de Cursoteca en `chrome://extensions`. Usar la misma carpeta conserva tus apuntes.
+
+**Desde el código:** si prefieres `git clone https://github.com/villa-369/cursoteca.git`, en el paso 4 elige la
+subcarpeta **`extension`**, no la carpeta raíz: la raíz contiene las pruebas y `node_modules`, y Chrome no la carga.
 
 Requiere Chrome 116 o posterior. No hay paso de compilación: si cambias el código, pulsa ↻ en `chrome://extensions`.
 
