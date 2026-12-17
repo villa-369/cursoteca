@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Cursoteca — tus cursos, resumidos y en orden",
   "short_name": "Cursoteca",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "Transcribe y resume las clases de tus cursos en video (Hotmart, Skool, YouTube…) y las organiza por curso y módulo.",
   "minimum_chrome_version": "116",
   "icons": {
