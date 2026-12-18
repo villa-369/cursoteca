@@ -1,6 +1,6 @@
 {
   "name": "cursoteca",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "description": "Cursoteca — extensión de Chrome que resume y organiza tus cursos en video. La extensión está en extension/.",
   "type": "module",
