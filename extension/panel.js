@@ -2,10 +2,11 @@
 import {
   fmt, parseTs, parseClock, lessonKey, hashKey, covered, coveragePct, firstGap, addInterval, toMarkdown,
   groupLibrary, courseMarkdown, moduleMarkdown, suggestPlacement, nextOrder, UNCLASSIFIED, displayTitle,
-  moduleLabel, nextModuleOrder, moduleOrderOf,
+  moduleLabel, nextModuleOrder, moduleOrderOf, safeFileName,
 } from "./core.js";
 import { esc, linkTimes, mdToHtml, summaryHtml } from "./render.js";
 import { initCloudSettings, showLastCloudStatus } from "./panel-cloud.js";
+import { createAudioBar } from "./panel-audio.js";
 import { validCloudUrl } from "./cloud.js";
 import { DEFAULT_SETTINGS, STT_PRESETS, LLM_PRESETS, missingSettings, askLesson, complete, transcribeBlob } from "./ai.js";
 
@@ -31,6 +32,7 @@ let lesson = null, frames = [], session = null, live = {}, settings = { ...DEFAU
 let lastSummaryJson = "", lastTranscriptLen = -1, lastChatLen = -1;
 let activeTab = "summary";
 let startError = "";     // error al intentar empezar (p. ej. falta el permiso de captura)
+const audioBar = createAudioBar({ toast, state: () => ({ key: viewKey, lesson, settings }) });
 
 async function loadSettings() {
   const { settings: s } = await chrome.storage.local.get("settings");
@@ -161,11 +163,13 @@ function render() {
 
   const hasResult = !!(lesson?.transcript?.length || lesson?.summary);
   $("#result").hidden = !hasResult;
+  // Sin resultado (otra clase, o se borró esta) no queda nada que escuchar: corta la lectura y el audio.
+  if (!hasResult) audioBar.sync();
   if (hasResult) {
     const sj = JSON.stringify(lesson.summary) + frames.length + status;
     if (sj !== lastSummaryJson) {
       const appeared = lesson.summary && !lastSummaryJson.startsWith("{");
-      lastSummaryJson = sj; renderSummary();
+      lastSummaryJson = sj; renderSummary(); audioBar.sync();
       if (appeared && lastTranscriptLen !== -1) showTab("summary");
     }
     if (lesson.transcript.length !== lastTranscriptLen) { lastTranscriptLen = lesson.transcript.length; renderTranscript(); }
@@ -202,6 +206,7 @@ function renderSummary() {
   const el = $("#tab-summary");
   const frameStrip = frames.length
     ? `<h3>Capturas</h3><div class="frames">${frames.map((f) => `<figure data-t="${f.t}"><img src="${f.dataUrl}" alt="Captura en ${fmt(f.t)}"/><figcaption>${fmt(f.t)}</figcaption></figure>`).join("")}</div>` : "";
+  audioBar.setVisible(!!s); // en todas las pestañas: se puede escuchar mientras se lee la transcripción
   if (!s) {
     el.innerHTML = `<p class="muted">${lesson.status === "summarizing" ? "Generando el resumen…" :
       session?.key === viewKey ? "El resumen se genera cuando termines. Mientras tanto, mira la transcripción en vivo." :
@@ -315,7 +320,7 @@ $("#copyBtn").onclick = async () => {
   catch { toast("No se pudo copiar"); }
 };
 function downloadMarkdown(title, text) {
-  const name = String(title || "").replace(/[^\p{L}\p{N} _.-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 80) || "clase";
+  const name = safeFileName(title);
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
   a.download = name + ".md";

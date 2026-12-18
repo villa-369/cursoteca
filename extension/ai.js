@@ -3,6 +3,7 @@ import {
   fmt, parseJson, INVALID_SUMMARY, normalizeSummary, transcriptText, spread, splitText, partialNotice, pickGeminiModel,
   encodeWav, wavDuration, bytesToBase64, parseTranscriptSegments, INVALID_TRANSCRIPT,
 } from "./core.js";
+import { pickTtsModel, sampleRateOf, pcm16ToWav, base64ToBytes, concatBytes } from "./speech.js";
 
 export const DEFAULT_SETTINGS = {
   sttProvider: "groq",
@@ -501,4 +502,72 @@ export async function askLesson(settings, lesson, question) {
     `Responde en ${lang}, claro y breve. Cita los momentos relevantes con su marca de tiempo entre corchetes, ` +
     `por ejemplo [12:34]. Si la respuesta no está en la clase, dilo y, si ayuda, explica el concepto de forma general aclarando que no viene de la clase.`;
   return (await complete(settings, sys, prompt, [], 1500)).trim();
+}
+
+// --------- audio del resumen (Gemini TTS) ---------
+// La voz de Gemini no está en la API compatible con OpenAI: se usa la nativa (generateContent).
+const GEMINI_NATIVE = "https://generativelanguage.googleapis.com/v1beta";
+const GEMINI_OPENAI = LLM_PRESETS.gemini.base;
+const DEFAULT_TTS_MODEL = "gemini-2.5-flash-preview-tts";
+const TTS_VOICE = "Kore"; // voz clara y firme; Gemini habla el idioma del texto
+const TTS_TIMEOUT_MS = 240000;
+// Cada petición devuelve unos 10 min de audio como máximo: un resumen cabe casi siempre en una sola.
+// Se parte solo si es muy largo, porque el plan gratis da muy pocas peticiones de voz al día.
+const TTS_MAX_CHARS = 6000;
+const TTS_STYLE = "Lee en voz alta, con voz clara y cercana de profesor y a ritmo tranquilo, estos apuntes de una clase:";
+const NO_GEMINI_KEY = "Para crear el audio hace falta una clave de Gemini (Ajustes → Resumen o Transcripción). Mientras tanto puedes usar «▶ Escuchar».";
+const TTS_QUOTA = "Se agotó el cupo gratis de voz de Gemini (son pocos audios al día). Usa «▶ Escuchar», con la voz del navegador, o vuelve a intentarlo mañana.";
+const NO_AUDIO = "Gemini no devolvió audio. Vuelve a intentarlo en un momento.";
+
+// La clave de Gemini que ya tenga el usuario, la del resumen o la de transcripción.
+export function geminiKeyOf(s) {
+  if (s.llmProvider === "gemini" && llmKeyOf(s)) return llmKeyOf(s);
+  if (s.sttProvider === "gemini" && sttKeyOf(s)) return sttKeyOf(s);
+  return "";
+}
+
+async function resolveTtsModel(key) {
+  const cacheKey = `tts|${key}`;
+  if (modelCache.has(cacheKey)) return modelCache.get(cacheKey);
+  const r = await fetchWithRetry(`${GEMINI_OPENAI}/models`, () => ({
+    headers: { Authorization: `Bearer ${key}` },
+  }), { label: "Gemini", timeoutMs: 20000 });
+  // Si la lista no trae modelos de voz (Google no siempre los incluye), se prueba el conocido.
+  const picked = pickTtsModel(((await r.json()).data || []).map((m) => m.id)) || DEFAULT_TTS_MODEL;
+  modelCache.set(cacheKey, picked);
+  return picked;
+}
+
+// Pide el audio de un trozo de texto. Devuelve { pcm, rate }.
+async function ttsRequest(key, model, text) {
+  let r;
+  try {
+    r = await fetchWithRetry(`${GEMINI_NATIVE}/models/${model}:generateContent`, () => ({
+      method: "POST",
+      headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: `${TTS_STYLE}\n\n${text}` }] }],
+        generationConfig: {
+          responseModalities: ["AUDIO"],
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: TTS_VOICE } } },
+        },
+      }),
+    }), { label: "Audio (Gemini)", timeoutMs: TTS_TIMEOUT_MS });
+  } catch (e) {
+    throw /\(429\)/.test(e.message) ? new Error(TTS_QUOTA) : e;
+  }
+  const parts = (await r.json()).candidates?.[0]?.content?.parts || [];
+  const audio = parts.find((p) => p.inlineData?.data)?.inlineData;
+  if (!audio) throw new Error(NO_AUDIO);
+  return { pcm: base64ToBytes(audio.data), rate: sampleRateOf(audio.mimeType) };
+}
+
+// Convierte el texto del resumen en un WAV. Devuelve { wav: ArrayBuffer, model }.
+export async function synthesizeSpeech(settings, text) {
+  const key = geminiKeyOf(settings);
+  if (!key) throw new Error(NO_GEMINI_KEY);
+  const model = await resolveTtsModel(key);
+  const pieces = [];
+  for (const part of splitText(text, TTS_MAX_CHARS)) pieces.push(await ttsRequest(key, model, part));
+  return { wav: pcm16ToWav(concatBytes(pieces.map((p) => p.pcm)), pieces[0]?.rate), model };
 }

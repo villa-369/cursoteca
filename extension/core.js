@@ -203,6 +203,10 @@ export function cleanTitle(text, lesson) {
   return t && t !== autoTitle(lesson) ? t : "";
 }
 
+// Nombre de archivo seguro a partir del título (sin símbolos que Windows o macOS rechazan).
+export const safeFileName = (title) =>
+  String(title || "").replace(/[^\p{L}\p{N} _.-]/gu, "").replace(/\s+/g, " ").trim().slice(0, 80) || "clase";
+
 export function toMarkdown(lesson, { withTranscript = true, withChat = true } = {}) {
   const s = lesson.summary || {};
   const ts = (t) => (t != null ? ` (${fmt(t)})` : "");

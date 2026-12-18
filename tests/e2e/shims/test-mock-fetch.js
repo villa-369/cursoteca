@@ -63,6 +63,17 @@
     return json({ choices: [{ message: { content: "```json\n" + JSON.stringify({ segments }) + "\n```" } }] });
   }
 
+  // Gemini TTS: devuelve 2 s de PCM de 16 bits a 24 kHz (silencio), como el modelo real.
+  async function tts(url, init) {
+    const body = JSON.parse(init.body);
+    const pcm = new Uint8Array(24000 * 2 * 2);
+    let bin = "";
+    for (let i = 0; i < pcm.length; i += 0x8000) bin += String.fromCharCode(...pcm.subarray(i, i + 0x8000));
+    await log({ kind: "tts", model: url.match(/models\/([^:]+):/)[1], key: init.headers["x-goog-api-key"],
+      text: body.contents[0].parts[0].text, voice: body.generationConfig.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName });
+    return json({ candidates: [{ content: { parts: [{ inlineData: { mimeType: "audio/L16;codec=pcm;rate=24000", data: btoa(bin) } }] } }] });
+  }
+
   const SUMMARY = {
     title: "Lección 1: Prueba de Cursoteca",
     tldr: "Clase de prueba sobre cómo Cursoteca toma apuntes [00:20].",
@@ -95,8 +106,10 @@
       return json({ content: [{ type: "text", text: llmText(body.system, text, images) }] });
     }
     if (url.includes("generativelanguage.googleapis.com") && url.endsWith("/models")) {
-      return json({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash-lite" }, { id: "models/embedding-001" }] });
+      return json({ data: [{ id: "models/gemini-3.8-flash" }, { id: "models/gemini-3.5-flash-lite" }, { id: "models/embedding-001" },
+        { id: "models/gemini-3.8-flash-tts" }, { id: "models/gemini-3.9-pro-tts" }] });
     }
+    if (url.includes("generativelanguage.googleapis.com") && url.endsWith(":generateContent")) return tts(url, init);
     if (url.endsWith("/chat/completions") && init.body.includes('"input_audio"')) return geminiTranscription(JSON.parse(init.body));
     if (url.endsWith("/chat/completions")) {
       const body = JSON.parse(init.body);

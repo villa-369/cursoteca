@@ -104,6 +104,18 @@
           <button class="tab" data-tab="transcript">Transcripción</button>
           <button class="tab" data-tab="ask">Pregúntale</button>
         </nav>
+        <div class="card audio-bar" id="audioBar" hidden>
+          <div class="row">
+            <button class="btn" id="speakBtn" title="Lee el resumen con la voz del navegador (gratis, al instante)">▶ Escuchar</button>
+            <button class="btn ghost" id="speakStop" title="Dejar de leer" hidden>■</button>
+            <button class="btn grow" id="ttsBtn" title="Crea un audio con voz natural de Gemini (usa tu clave; pocos audios gratis al día)">🎧 Crear audio con Gemini</button>
+          </div>
+          <audio id="ttsAudio" controls preload="metadata" hidden></audio>
+          <div class="row small" id="ttsRow" hidden>
+            <a id="ttsDownload" download>⬇ Descargar audio (.wav)</a>
+            <span class="muted" id="ttsNote"></span>
+          </div>
+        </div>
         <div class="tab-body" id="tab-summary"></div>
         <div class="tab-body" id="tab-transcript" hidden>
           <div class="sticky">

@@ -269,6 +269,58 @@ try {
     assert.match(await panel.textContent("#startBtn"), /Volver a escuchar/);
   });
 
+  await step("escuchar el resumen con la voz del navegador y crear el audio con Gemini", async () => {
+    await panel.click('.tab[data-tab="summary"]');
+    await panel.waitForSelector("#audioBar:not([hidden])");
+    // Voz del navegador simulada: anota lo que se lee y termina al instante cuando se pide.
+    await panel.evaluate(() => {
+      window.__spoken = [];
+      Object.assign(window.speechSynthesis, {
+        getVoices: () => [], // sin voces instaladas: se pide el idioma y el navegador elige
+        speak: (u) => window.__spoken.push({ text: u.text, lang: u.lang }),
+        pause() {}, resume() {}, cancel() {},
+      });
+    });
+    await panel.click("#speakBtn");
+    assert.match(await panel.textContent("#speakBtn"), /Pausar/);
+    const spoken = await panel.evaluate(() => window.__spoken);
+    const all = spoken.map((s) => s.text).join(" ");
+    assert.match(all, /^Lección 1: Prueba de Cursoteca\. Clase de prueba sobre cómo Cursoteca toma apuntes\./);
+    assert.match(all, /Punto dos\./);
+    assert.doesNotMatch(all, /\[00:|\*\*|###/, "sin minutos ni markdown");
+    assert.ok(spoken.every((s) => s.lang === "es" && s.text.length <= 220));
+    await panel.click("#speakBtn");
+    assert.match(await panel.textContent("#speakBtn"), /Seguir/);
+    await panel.click("#speakStop");
+    assert.match(await panel.textContent("#speakBtn"), /Escuchar/);
+    assert.equal(await panel.isHidden("#speakStop"), true);
+
+    await panel.click("#ttsBtn");
+    await panel.waitForSelector("#ttsAudio:not([hidden])");
+    await waitFor(async () => /Audio listo/.test(await panel.textContent("#toast")), { what: "aviso de audio listo" });
+    const { __mockLog } = await storage("__mockLog");
+    const call = __mockLog.filter((x) => x.kind === "tts").at(-1);
+    assert.equal(call.model, "gemini-3.8-flash-tts");
+    assert.equal(call.key, "AIza-prueba");
+    assert.match(call.text, /Conceptos clave\.\nCobertura: Partes de la clase ya escuchadas\./);
+    await waitFor(() => panel.evaluate(() => document.querySelector("#ttsAudio").duration === 2), { what: "audio de 2 s cargado" });
+    assert.match(await panel.textContent("#ttsBtn"), /Volver a crear/);
+    await shot("12b-audio");
+    const dl = panel.waitForEvent("download");
+    await panel.click("#ttsDownload");
+    const download = await dl;
+    assert.equal(download.suggestedFilename(), "Lección 1 Prueba de Cursoteca.wav");
+    const wav = fs.readFileSync(await download.path());
+    assert.equal(wav.subarray(0, 4).toString(), "RIFF");
+    assert.equal(wav.length, 44 + 96000);
+
+    // El audio queda guardado: al cerrar y abrir el panel sigue ahí, sin pedirlo otra vez.
+    await panel.close();
+    panel = await openPanel();
+    await panel.waitForSelector("#ttsAudio:not([hidden])");
+    assert.equal(await panel.textContent("#ttsNote"), "");
+  });
+
   await step("cambiar la transcripción a Gemini con la misma clave del resumen", async () => {
     await panel.click("#navSettings");
     await panel.selectOption("#sttProvider", "gemini");

@@ -19,6 +19,8 @@ audio del video** (la voz del profesor, nunca tu micrófono) y te entrega:
 - **Organización por curso y módulo**: cada clase con su curso, módulo numerado y número de clase. Las
   clases nuevas del mismo curso se clasifican solas.
 - **Clases en otro idioma**: transcripción y resumen traducidos al español (o al idioma que elijas).
+- **Escuchar el resumen**: léelo en voz alta con la voz del navegador (gratis, al instante) o crea un **audio
+  con voz natural de Gemini** que queda guardado con la clase y se puede descargar (.wav).
 - **Exportar a Markdown** (Notion, Obsidian, Google Docs) una clase, **un módulo** o **un curso completo** en un solo archivo.
 
 Funciona con servicios de IA **gratuitos y sin tarjeta** (Gemini de Google y Groq). Tus claves y tus apuntes se
@@ -93,6 +95,9 @@ Cambian con frecuencia; consúltalos en la consola de cada servicio.
     - el resumen y «Pregúntale», con Nemotron 3.5 Super VL (si el resumen usa Gemini);
     - la transcripción, con Nemotron 3 Nano Omni (si transcribes con Groq o Gemini). Transcribe algo peor,
       sobre todo con ruido, pero no pierdes ese tramo de la clase.
+  - **Audio del resumen**: cada «Crear audio con Gemini» gasta 1 petición del modelo de voz (Flash TTS), que en
+    el plan gratis tiene muy pocas al día (unas 10). Si se agota, «▶ Escuchar» sigue funcionando: usa la voz del
+    navegador y no gasta nada.
   - El cupo se renueva cada día. En **Avanzado** puedes escribir un modelo concreto.
   - Lee también las capturas de pantalla.
 
@@ -161,6 +166,12 @@ Debajo del título de cada clase guardada aparece **＋ Asignar a un curso**. Ah
 - También funciona en otras plataformas: Kajabi, Teachable, YouTube, Vimeo, Loom, Wistia, Vidalytics, Panda Video…
   Si no encuentra el reproductor, transcribe igual usando el reloj de la grabación (no podrás saltar a minutos).
 - Si cambias de lección o cierras la pestaña, Cursoteca detiene la escucha y termina de transcribir lo pendiente.
+- **Escuchar el resumen** (pestaña Resumen):
+  - **▶ Escuchar** lee la idea principal, el resumen, los conceptos clave y el paso a paso con la voz del
+    navegador, sin minutos ni símbolos. Las voces «Google español» de Chrome o las «Natural» de Edge suenan mejor.
+  - **🎧 Crear audio con Gemini** usa tu clave de Gemini (la del resumen o la de transcripción) y tarda hasta un
+    minuto. El audio se guarda con la clase: puedes oírlo en el panel o pulsar «Descargar audio (.wav)» para
+    llevarlo al celular. Si regeneras el resumen, el panel avisa de que el audio quedó viejo.
 
 ### Clases en otro idioma (por ejemplo, un video de YouTube en inglés)
 
@@ -264,6 +275,7 @@ Icono → panel.html ⇄ sw.js (service worker: coordina, guarda, capturas, resu
 | `extension/ai.js` | Transcripción y resumen (Groq, Gemini, NVIDIA, OpenAI, Claude, Ollama), prompts y reintentos. Las clases de más de ~150.000 caracteres se resumen por partes |
 | `extension/core.js` | Lógica pura y probada: tiempos, clave de la lección, cobertura, unión de tramos, filtro de frases inventadas, Markdown y normalización del JSON |
 | `extension/panel.*` | Interfaz del panel lateral: Clase, Mis clases y Ajustes |
+| `extension/speech.js`, `panel-audio.js`, `audio-store.js` | Escuchar el resumen: texto que se lee, voz del navegador, audio de Gemini TTS (PCM → WAV) y su guardado en IndexedDB |
 | `extension/render.js` | HTML de los apuntes, compartido por el panel y la web del celular |
 | `extension/cloud.js`, `panel-cloud.js` | Sincronización opcional con tu nube y su sección en Ajustes |
 | `cloud/` | Cursoteca en la nube: Worker de Cloudflare con API, base de datos D1 y páginas para el celular |
@@ -275,6 +287,7 @@ Icono → panel.html ⇄ sw.js (service worker: coordina, guarda, capturas, resu
 - `done:<hash>`: tareas marcadas.
 - `index`: lista para «Mis clases».
 - `settings`: ajustes y claves.
+- Audio del resumen: en IndexedDB (base `cursoteca-audio`), un WAV por clase. Se borra al borrar la clase.
 
 La clave de la lección es la URL sin `#hash` ni parámetros de campaña (`utm_*`, `fbclid`…). Se conservan los
 parámetros que identifican la lección, como el `?md=` de Skool.
@@ -284,7 +297,7 @@ parámetros que identifican la lección, como el `?md=` de Skool.
 ```powershell
 npm install
 npx playwright install chromium
-npm test            # tests unitarios de core.js y ai.js (Node)
+npm test            # tests unitarios de core.js, ai.js y speech.js (Node)
 npm run test:e2e    # prueba de extremo a extremo con Playwright (necesita ffmpeg en el PATH)
 npm run test:cloud  # la nube en local (wrangler dev + D1 local): API, acceso con clave y páginas del celular
 ```
@@ -303,6 +316,8 @@ La prueba de extremo a extremo:
    - el buscador, la descarga `.md` y la biblioteca
    - Pausar / Detener / «Continuar transcribiendo»
    - el aviso de clase incompleta y el error de permiso
+   - «▶ Escuchar» (voz del navegador simulada) y el audio de Gemini: reproducir, descargar el .wav y seguir
+     guardado al volver a abrir el panel
 
 Las capturas del panel quedan en `tests/e2e/screenshots/`. Con `HEADED=1` se ve el navegador.
 
@@ -312,6 +327,8 @@ Las capturas del panel quedan en `tests/e2e/screenshots/`. Con `HEADED=1` se ve 
   No hay servidor de Cursoteca ni cuentas.
 - El audio de la clase y las capturas se envían **únicamente al servicio de IA que elijas** en Ajustes (Groq,
   Gemini, NVIDIA, OpenAI, Claude u Ollama en tu propia máquina), con tu propia clave.
+- Para crear el audio del resumen se envía **solo el texto del resumen** a Gemini, con tu clave. «▶ Escuchar»
+  usa la voz del navegador: con las voces de Google de Chrome el texto pasa por los servidores de Google.
 - Si desinstalas la extensión, Chrome borra todos sus datos: descarga antes el .md de tus cursos.
 
 ## Contribuir

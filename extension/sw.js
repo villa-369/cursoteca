@@ -1,6 +1,7 @@
 // Service worker: abre el panel, coordina la captura, guarda las clases y genera el resumen.
 // Puede reiniciarse en cualquier momento: el estado de la sesión vive en chrome.storage.session.
 import { DEFAULT_SETTINGS, summarizeLesson } from "./ai.js";
+import { deleteAudio } from "./audio-store.js";
 import { cloudEnabled, pushLesson, removeLesson, framesSignature, newAsks, asksToMessages } from "./cloud.js";
 import { lessonKey, hashKey, mergeChunk, covered, courseHint, cleanPlacement, suggestPlacement, displayTitle, cleanTitle, moduleOrderOf } from "./core.js";
 
@@ -529,6 +530,8 @@ const panelHandlers = {
     const id = hashKey(msg.key);
     await serial("lesson:" + msg.key, () => chrome.storage.local.remove(["lesson:" + id, "frames:" + id, "done:" + id]));
     await removeFromIndex(msg.key);
+    // El audio del resumen vive aparte (IndexedDB): si no se puede borrar, la clase igual queda borrada.
+    await deleteAudio(id).catch((e) => console.warn("Cursoteca: no se pudo borrar el audio de la clase.", e));
     clearTimeout(syncTimers.get(msg.key));
     unsyncLesson(msg.key);
   },
