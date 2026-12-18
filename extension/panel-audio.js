@@ -143,6 +143,9 @@ export function createAudioBar({ toast, state }) {
       if (!(await chrome.storage.local.get(lessonId))[lessonId]) return;
       await putAudio(hashKey(key), { blob: new Blob([wav], { type: "audio/wav" }), textHash: hashKey(text), model, createdAt: Date.now() });
       if (state().key === key) toast("Audio listo");
+      // Con la nube activa, el audio también se sube para oírlo en el celular.
+      chrome.runtime.sendMessage({ type: "cloud-audio", key })
+        .catch((e) => console.warn("Cursoteca: no se pudo subir el audio a la nube.", e));
     } catch (e) {
       toast(e.message);
     } finally {

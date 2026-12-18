@@ -56,4 +56,11 @@ export function pushLesson(s, lesson, { frames, done, asksDone } = {}) {
 export const newAsks = (asks = [], asksDone = 0) => asks.filter((x) => x.n > asksDone);
 export const asksToMessages = (asks) => asks.flatMap((x) => [{ role: "user", text: x.q }, { role: "assistant", text: x.a }]);
 
+// Sube el audio del resumen (WAV) de una clase que ya está en la nube.
+export const pushAudio = (s, key, blob) => call(s, `/api/lessons/${hashKey(key)}/audio`, {
+  method: "PUT",
+  headers: { "Content-Type": "audio/wav" },
+  body: blob,
+});
+
 export const removeLesson = (s, key) => call(s, `/api/lessons/${hashKey(key)}`, { method: "DELETE" });

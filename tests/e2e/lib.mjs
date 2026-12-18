@@ -33,12 +33,18 @@ const TYPES = { ".html": "text/html; charset=utf-8", ".webm": "video/webm", ".js
 export const CLOUD_KEY = "clave-e2e";
 // cloudCalls.asks[id]: preguntas hechas «en el celular» que la nube devuelve al subir esa clase.
 function fakeCloud(req, res, url, cloudCalls) {
-  let raw = "";
-  req.on("data", (d) => (raw += d));
+  const chunks = [];
+  req.on("data", (d) => chunks.push(d));
   req.on("end", () => {
     const reply = (status, obj) => { res.writeHead(status, { "Content-Type": "application/json" }); res.end(JSON.stringify(obj)); };
     if (req.headers.authorization !== `Bearer ${CLOUD_KEY}`) return reply(401, { ok: false, error: "Clave incorrecta." });
     const pathName = url.slice("/cloud".length);
+    const bytes = Buffer.concat(chunks);
+    if (pathName.endsWith("/audio")) {
+      cloudCalls.push({ method: req.method, path: pathName, size: bytes.length, wav: bytes.subarray(0, 4).toString() === "RIFF" });
+      return reply(200, { ok: true, size: bytes.length });
+    }
+    const raw = bytes.toString("utf8");
     cloudCalls.push({ method: req.method, path: pathName, body: raw ? JSON.parse(raw) : null });
     if (pathName === "/api/ping") return reply(200, { ok: true, lessons: 0 });
     const id = pathName.split("/")[3];

@@ -287,6 +287,11 @@ try {
     const all = spoken.map((s) => s.text).join(" ");
     assert.match(all, /^Lección 1: Prueba de Cursoteca\. Clase de prueba sobre cómo Cursoteca toma apuntes\./);
     assert.match(all, /Punto dos\./);
+    // Se lee todo el resumen, también tareas, recursos y frases destacadas.
+    assert.match(all, /Tareas para ti\. Repasar la cobertura\. Practicar en casa\./);
+    assert.match(all, /Recursos mencionados\. Groq\. Claude\./);
+    assert.match(all, /Frases destacadas\. «Escucha la clase completa»\./);
+    assert.match(all, /Preguntas de repaso\. ¿Qué es la cobertura\? Lo ya escuchado\./);
     assert.doesNotMatch(all, /\[00:|\*\*|###/, "sin minutos ni markdown");
     assert.ok(spoken.every((s) => s.lang === "es" && s.text.length <= 220));
     await panel.click("#speakBtn");
@@ -538,6 +543,11 @@ try {
 
     const l1 = await lessonFor("leccion-1"), l2 = await lessonFor("leccion-2");
     const puts = (l) => cloudCalls.filter((c) => c.method === "PUT" && c.path === `/api/lessons/${hashKey(l.key)}`);
+    // El audio de Gemini de la lección 1 se sube una sola vez, junto con la clase.
+    const audioPuts = () => cloudCalls.filter((c) => c.path === `/api/lessons/${hashKey(l1.key)}/audio`);
+    assert.equal(audioPuts().length, 1);
+    assert.deepEqual(audioPuts()[0], { method: "PUT", path: `/api/lessons/${hashKey(l1.key)}/audio`, size: 44 + 96000, wav: true });
+    assert.equal(cloudCalls.filter((c) => c.path === `/api/lessons/${hashKey(l2.key)}/audio`).length, 0, "la lección 2 no tiene audio");
     const [p1] = puts(l1), [p2] = puts(l2);
     assert.ok(p1 && p2, JSON.stringify(cloudCalls.map((c) => c.method + " " + c.path)));
     assert.equal(p1.body.lesson.course, "Curso de prueba");
@@ -567,6 +577,7 @@ try {
     assert.equal(confirm.body.lesson.chat.filter((m) => m.text === "¿Qué dijo del cierre?").length, 1);
     await panel.click('.tab[data-tab="ask"]');
     await waitFor(async () => /Qué dijo del cierre/.test(await panel.textContent("#chatLog")), { what: "chat del panel" });
+    assert.equal(audioPuts().length, 1, "las subidas siguientes no repiten el audio");
 
     await panel.click("#navLibrary");
     await panel.click('#library li[data-key*="leccion-2"]');

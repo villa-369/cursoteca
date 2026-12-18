@@ -17,23 +17,37 @@ describe("texto que se lee en voz alta", () => {
     assert.equal(plainText("¿Qué es esto?\nAsí funciona:\n¡Listo!"), "¿Qué es esto?\nAsí funciona:\n¡Listo!");
   });
 
-  test("arma título, idea principal, resumen, conceptos y pasos", () => {
+  test("lee todo el resumen en el orden de la pantalla, sin minutos", () => {
     const s = {
       tldr: "Clase sobre píxeles [00:10].",
       summary: "### Tema\n- Instalar el píxel",
       key_concepts: [{ concept: "Píxel", explanation: "Código que mide visitas" }],
       steps: ["Abrir el administrador", "Copiar el código"],
-      action_items: [{ task: "No se lee" }],
+      action_items: [{ task: "Analizar el negocio", timestamp: 180 }, { task: "Elegir el módulo [03:17]", timestamp: null }],
+      resources: ["Hotmart Club", "Soporte del curso"],
+      quotes: [{ text: "Quien quiere venderle a todo el mundo no le vende a nadie.", timestamp: 66 }, { text: "Vende con claridad", timestamp: 25 }],
+      chapters: [{ start: 0, title: "Inicio", summary: "Presentación" }, { start: 60, title: "Cierre", summary: "" }],
+      review_questions: [{ q: "¿Qué es un píxel?", a: "Un código que mide visitas." }],
+      screen_notes: "Se ve el **administrador** de eventos",
     };
-    const out = speechText(s, "Clase 3: Píxel");
-    assert.equal(out, [
+    assert.equal(speechText(s, "Clase 3: Píxel"), [
       "Clase 3: Píxel.",
       "Clase sobre píxeles.",
       "Tema.\nInstalar el píxel.",
       "Conceptos clave.\nPíxel: Código que mide visitas.",
       "Paso a paso.\nPaso 1: Abrir el administrador.\nPaso 2: Copiar el código.",
+      "Tareas para ti.\nAnalizar el negocio.\nElegir el módulo.",
+      "Recursos mencionados.\nHotmart Club.\nSoporte del curso.",
+      "Frases destacadas.\n«Quien quiere venderle a todo el mundo no le vende a nadie.»\n«Vende con claridad».",
+      "Capítulos.\nInicio: Presentación.\nCierre.",
+      "Preguntas de repaso.\n¿Qué es un píxel? Un código que mide visitas.",
+      "En pantalla.\nSe ve el administrador de eventos.",
     ].join("\n\n"));
-    assert.doesNotMatch(out, /No se lee/);
+  });
+
+  test("omite las secciones vacías y acepta tareas o frases como texto suelto", () => {
+    const out = speechText({ tldr: "Idea.", action_items: ["Practicar"], quotes: ["Hola"], resources: [], chapters: [] }, "");
+    assert.equal(out, "Idea.\n\nTareas para ti.\nPracticar.\n\nFrases destacadas.\n«Hola».");
   });
 
   test("un resumen vacío da texto vacío", () => {

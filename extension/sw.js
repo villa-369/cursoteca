@@ -1,8 +1,8 @@
 // Service worker: abre el panel, coordina la captura, guarda las clases y genera el resumen.
 // Puede reiniciarse en cualquier momento: el estado de la sesión vive en chrome.storage.session.
 import { DEFAULT_SETTINGS, summarizeLesson } from "./ai.js";
-import { deleteAudio } from "./audio-store.js";
-import { cloudEnabled, pushLesson, removeLesson, framesSignature, newAsks, asksToMessages } from "./cloud.js";
+import { getAudio, putAudio, deleteAudio } from "./audio-store.js";
+import { cloudEnabled, pushLesson, pushAudio, removeLesson, framesSignature, newAsks, asksToMessages } from "./cloud.js";
 import { lessonKey, hashKey, mergeChunk, covered, courseHint, cleanPlacement, suggestPlacement, displayTitle, cleanTitle, moduleOrderOf } from "./core.js";
 
 const FRAME_EVERY_MS = 90 * 1000;
@@ -125,9 +125,20 @@ function syncLesson(key, { force = false } = {}) {
     await chrome.storage.local.set({
       cloudState: { ...latest, [id]: { at: Date.now(), frames: sig, asks: fresh.length ? fresh.at(-1).n : asksDone } },
     });
-    await setCloudStatus({ ok: true, error: null });
+    const audioError = await syncAudio(settings, key).then(() => null, (e) => e.message);
+    await setCloudStatus(audioError ? { ok: false, error: `La clase se subió, pero su audio no: ${audioError}` } : { ok: true, error: null });
     return true;
   });
+}
+
+// Sube el audio del resumen si es nuevo (cloudAt marca la versión que ya está en la nube).
+async function syncAudio(settings, key) {
+  const id = hashKey(key);
+  const record = await getAudio(id);
+  if (!record || record.cloudAt === record.createdAt) return;
+  await pushAudio(settings, key, record.blob);
+  const now = await getAudio(id); // si se rehízo mientras subía, el nuevo queda pendiente
+  if (now?.createdAt === record.createdAt) await putAudio(id, { ...now, cloudAt: record.createdAt });
 }
 
 async function syncAll() {
@@ -536,6 +547,8 @@ const panelHandlers = {
     unsyncLesson(msg.key);
   },
   "cloud-sync-all": () => syncAll(),
+  // Se acaba de crear el audio del resumen: se sube con la clase (si la subida automática está activa).
+  "cloud-audio": async (msg) => ({ ok: true, synced: await syncLesson(msg.key) }),
   // Al abrir una clase en el panel: trae las preguntas hechas en el celular.
   "cloud-pull": async (msg) => {
     const { cloudState = {} } = await chrome.storage.local.get("cloudState");

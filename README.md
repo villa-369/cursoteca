@@ -167,8 +167,9 @@ Debajo del título de cada clase guardada aparece **＋ Asignar a un curso**. Ah
   Si no encuentra el reproductor, transcribe igual usando el reloj de la grabación (no podrás saltar a minutos).
 - Si cambias de lección o cierras la pestaña, Cursoteca detiene la escucha y termina de transcribir lo pendiente.
 - **Escuchar el resumen** (pestaña Resumen):
-  - **▶ Escuchar** lee la idea principal, el resumen, los conceptos clave y el paso a paso con la voz del
-    navegador, sin minutos ni símbolos. Las voces «Google español» de Chrome o las «Natural» de Edge suenan mejor.
+  - **▶ Escuchar** lee todo el resumen con la voz del navegador, en el orden de la pantalla: idea principal,
+    resumen, conceptos clave, paso a paso, tareas, recursos, frases destacadas, capítulos, preguntas de repaso
+    y lo que se vio en pantalla, sin minutos ni símbolos. Las voces «Google español» de Chrome o las «Natural» de Edge suenan mejor.
   - **🎧 Crear audio con Gemini** usa tu clave de Gemini (la del resumen o la de transcripción) y tarda hasta un
     minuto. El audio se guarda con la clase: puedes oírlo en el panel o pulsar «Descargar audio (.wav)» para
     llevarlo al celular. Si regeneras el resumen, el panel avisa de que el audio quedó viejo.
@@ -194,7 +195,8 @@ transcripción traducida:
 Puedes publicar tu propia copia de Cursoteca en **tu cuenta de Cloudflare** (gratis para uso personal) y ver tus
 cursos en el celular como una app: «Mis clases» por curso y módulo, cada clase con su resumen, tareas, capítulos,
 transcripción con buscador, capturas y **«Pregúntale»** para hacerle preguntas a la clase desde el celular
-(lo que preguntes ahí aparece también en el chat de la extensión). Los minutos de los videos de YouTube abren el video en ese punto.
+(lo que preguntes ahí aparece también en el chat de la extensión). En el resumen, **▶ Escuchar** lo lee con la
+voz del celular y, si creaste el audio con Gemini en la extensión, puedes oírlo y **descargarlo** también ahí. Los minutos de los videos de YouTube abren el video en ese punto.
 
 - Tus datos quedan en **tu** cuenta de Cloudflare (Workers + base de datos D1), no en un servidor ajeno.
 - Se entra con **una clave secreta** que solo tú conoces. La dirección `*.workers.dev` queda desactivada.
@@ -243,6 +245,16 @@ npx wrangler d1 create cursoteca
    y la clave, y pulsa **Probar la nube** y luego **Subir todas mis clases**.
 2. Desde entonces, cada clase se sube sola cuando termina o cuando la cambias (curso, título, tareas, chat).
    Si la borras en la extensión, también se borra de la nube.
+3. El audio de Gemini de cada clase se sube junto con ella, una sola vez (al crearlo o con «Subir todas mis
+   clases»). Pesa unos 3 MB por minuto (WAV sin comprimir) y se guarda en tu base D1:
+   en el plan gratis cada base admite 500 MB, unas 2,5 horas de audio en total. Si se llena, la clase se sigue
+   subiendo y la extensión avisa de que su audio no se pudo subir.
+
+**Si ya tenías la nube publicada**, vuelve a publicarla para que tenga el audio (crea la tabla nueva):
+
+```powershell
+npm run cloud:deploy
+```
 3. En el celular abre tu dirección, escribe la clave una vez y usa **Agregar a pantalla de inicio**
    (Chrome: menú ⋮; Safari: botón Compartir).
 

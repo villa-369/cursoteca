@@ -2,7 +2,7 @@
 // El panel lo lee con la voz del navegador (gratis, sin clave) o lo convierte en audio con Gemini TTS.
 
 const TIME_MARK = /\s*\[(?:\d{1,2}:)?\d{1,2}:\d{2}\]/g;
-const ENDS_SENTENCE = /[.!?…:;]$/;
+const ENDS_SENTENCE = /[.!?…:;]["»”']?$/;
 const sentence = (line) => (ENDS_SENTENCE.test(line) ? line : `${line}.`);
 
 // Markdown sencillo del resumen → líneas que se leen bien: sin #, viñetas, negritas, código ni minutos.
@@ -19,19 +19,31 @@ export function plainText(md = "") {
     .join("\n");
 }
 
-// Lo que se lee de una clase: título, idea principal, resumen, conceptos clave y paso a paso.
-// Las tareas, frases y preguntas se quedan fuera: son para mirar, no para escuchar.
+// Lo que se lee de una clase: todo el resumen, en el mismo orden en que se ve en pantalla
+// (sin los minutos, que al oído no sirven).
+const clean = (text) => String(text ?? "").replace(TIME_MARK, "").trim();
+const section = (title, lines) => {
+  const kept = lines.map(clean).filter(Boolean).map(sentence);
+  return kept.length ? [`${title}.`, ...kept].join("\n") : "";
+};
+
 export function speechText(s, title = "") {
   if (!s) return "";
-  const concepts = (s.key_concepts || []).filter((c) => c?.concept)
-    .map((c) => sentence(`${c.concept}${c.explanation ? `: ${c.explanation}` : ""}`.replace(TIME_MARK, "").trim()));
-  const steps = (s.steps || []).filter(Boolean).map((x, i) => sentence(`Paso ${i + 1}: ${String(x).replace(TIME_MARK, "").trim()}`));
+  const list = (v) => (Array.isArray(v) ? v.filter(Boolean) : []);
   const parts = [
-    s.tldr && title ? sentence(String(title).trim()) : "",
+    s.tldr && title ? sentence(clean(title)) : "",
     plainText(s.tldr),
     plainText(s.summary),
-    concepts.length ? ["Conceptos clave.", ...concepts].join("\n") : "",
-    steps.length ? ["Paso a paso.", ...steps].join("\n") : "",
+    section("Conceptos clave", list(s.key_concepts).filter((c) => c.concept)
+      .map((c) => `${c.concept}${c.explanation ? `: ${c.explanation}` : ""}`)),
+    section("Paso a paso", list(s.steps).map((x, i) => `Paso ${i + 1}: ${clean(x)}`)),
+    section("Tareas para ti", list(s.action_items).map((a) => (typeof a === "string" ? a : a.task))),
+    section("Recursos mencionados", list(s.resources)),
+    section("Frases destacadas", list(s.quotes).map((q) => clean(typeof q === "string" ? q : q.text)).filter(Boolean).map((t) => `«${t}»`)),
+    section("Capítulos", list(s.chapters).filter((c) => c.title).map((c) => `${c.title}${c.summary ? `: ${c.summary}` : ""}`)),
+    section("Preguntas de repaso", list(s.review_questions).filter((q) => q.q)
+      .map((q) => `${sentence(clean(q.q))}${q.a ? ` ${q.a}` : ""}`)),
+    s.screen_notes ? ["En pantalla.", plainText(s.screen_notes)].join("\n") : "",
   ];
   return parts.filter(Boolean).join("\n\n");
 }

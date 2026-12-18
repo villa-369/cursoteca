@@ -1,6 +1,7 @@
 // Páginas HTML para el celular (se generan en el Worker, sin compilar nada).
 import { fmt, groupLibrary, moduleLabel, displayTitle, lessonKey, UNCLASSIFIED } from "../../extension/core.js";
 import { esc, linkTimes, summaryHtml } from "../../extension/render.js";
+import { speechText, speechChunks, speechLang } from "../../extension/speech.js";
 
 const STATUS = { partial: "Incompleta", capturing: "Escuchando", finishing: "Terminando", summarizing: "Resumiendo", error: "Error" };
 
@@ -108,7 +109,26 @@ export function chatHtml(lesson, msgs) {
     `<div class="msg ${m.role === "user" ? "user" : "assistant"}">${m.role === "user" ? esc(m.text) : linkTimes(esc(m.text), ts)}</div>`).join("");
 }
 
-export function lessonPage(id, lesson, frameTimes) {
+// JSON dentro de <script>: sin «<» para que el texto no pueda cerrar la etiqueta.
+const scriptJson = (value) => JSON.stringify(value).replace(/</g, "\\u003c");
+
+// «▶ Escuchar» (voz del teléfono) y, si la extensión lo subió, el audio de Gemini para oír o descargar.
+function audioBar(id, lesson, audio, notesLang) {
+  const chunks = speechChunks(speechText(lesson.summary, displayTitle(lesson)));
+  if (!chunks.length) return "";
+  const src = audio ? `/a/${esc(id)}?v=${Number(audio.created_at) || 0}` : "";
+  return `<div class="card audio-bar">
+    <div class="row">
+      <button class="btn" id="speakBtn" type="button">▶ Escuchar</button>
+      <button class="btn ghost" id="speakStop" type="button" title="Dejar de leer" hidden>■</button>
+    </div>
+    ${audio ? `<audio controls preload="metadata" src="${src}"></audio>
+    <div class="row small"><a href="${src}&amp;dl=1" download>⬇ Descargar audio (.wav)</a></div>` : ""}
+    <script type="application/json" id="speech">${scriptJson({ lang: speechLang(notesLang), chunks })}</script>
+  </div>`;
+}
+
+export function lessonPage(id, lesson, frameTimes, { audio = null, notesLang = "español" } = {}) {
   const ts = tsFor(lesson);
   const place = lesson.course
     ? [lesson.course, lesson.module && moduleLabel(lesson.module, lesson.moduleOrder), lesson.order ? `Clase ${lesson.order}` : ""].filter(Boolean).join(" › ")
@@ -133,7 +153,7 @@ export function lessonPage(id, lesson, frameTimes) {
   <nav class="tabs"><a class="tab active" href="#resumen" data-tab="resumen">Resumen</a>
     <a class="tab" href="#transcripcion" data-tab="transcripcion">Transcripción</a>
     ${canAsk || chat ? `<a class="tab" href="#preguntas" data-tab="preguntas">Pregúntale</a>` : ""}</nav>
-  <section class="tab-body" id="resumen">${summary}${shots}</section>
+  <section class="tab-body" id="resumen">${lesson.summary ? audioBar(id, lesson, audio, notesLang) : ""}${summary}${shots}</section>
   <section class="tab-body" id="transcripcion" hidden>
     ${transcript ? `<input class="input" id="tq" type="search" placeholder="Buscar en la transcripción…"><div class="segs">${transcript}</div>`
       : `<p class="muted">Sin transcripción.</p>`}</section>
@@ -181,6 +201,49 @@ if (askForm) askForm.addEventListener("submit", async (e) => {
     log.lastElementChild?.scrollIntoView({ block: "end", behavior: "smooth" });
   }
 });
+const speech = document.getElementById("speech");
+if (speech) {
+  // Lee el resumen con la voz del teléfono, en trozos cortos (Chrome deja de hablar con textos largos).
+  const { lang, chunks } = JSON.parse(speech.textContent);
+  const synth = window.speechSynthesis, btn = document.getElementById("speakBtn"), stopBtn = document.getElementById("speakStop");
+  let state = "idle", gen = 0;
+  const setState = (s) => {
+    state = s;
+    btn.textContent = s === "playing" ? "⏸ Pausar" : s === "paused" ? "▶ Seguir" : "▶ Escuchar";
+    stopBtn.hidden = s === "idle";
+  };
+  const stop = () => { gen++; synth.cancel(); synth.resume(); setState("idle"); };
+  const pickVoice = () => {
+    const ofLang = synth.getVoices().filter((v) => (v.lang || "").toLowerCase().startsWith(lang));
+    return ofLang.find((v) => /google|natural|online|neural|siri|premium|enhanced/i.test(v.name)) || ofLang[0] || null;
+  };
+  function speak() {
+    synth.cancel(); synth.resume();
+    const mine = ++gen, voice = pickVoice();
+    setState("playing");
+    chunks.forEach((text, i) => {
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = voice ? voice.lang : lang;
+      if (voice) u.voice = voice;
+      if (i === chunks.length - 1) u.onend = () => { if (mine === gen) setState("idle"); };
+      u.onerror = (e) => {
+        if (mine !== gen || e.error === "canceled" || e.error === "interrupted") return;
+        stop(); alert("No se pudo leer en voz alta (" + e.error + ").");
+      };
+      synth.speak(u);
+    });
+  }
+  if (!synth) btn.hidden = true;
+  else {
+    btn.addEventListener("click", () => {
+      if (state === "playing") { synth.pause(); setState("paused"); }
+      else if (state === "paused") { synth.resume(); setState("playing"); }
+      else speak();
+    });
+    stopBtn.addEventListener("click", stop);
+    window.addEventListener("pagehide", () => synth.cancel());
+  }
+}
 const tq = document.getElementById("tq");
 if (tq) tq.addEventListener("input", () => {
   const q = tq.value.trim().toLowerCase();

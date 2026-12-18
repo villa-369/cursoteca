@@ -3,6 +3,7 @@ import panelCss from "../../extension/panel.css";
 import { isAuthorized, checkKey, sessionCookie, clearCookie } from "./auth.js";
 import { validId, putLesson, deleteLesson, listLessons, getLesson, getFrameTimes, getFrame, getAsks, addAsk, withAsks } from "./db.js";
 import { loginPage, libraryPage, lessonPage, chatHtml } from "./pages.js";
+import { putAudio, getAudioMeta, serveAudio, isWav, MAX_AUDIO_BYTES } from "./audio.js";
 import { askLesson } from "../../extension/ai.js";
 
 const MAX_BODY_BYTES = 20 * 1024 * 1024;
@@ -40,6 +41,18 @@ async function ask(req, env, id) {
   await addAsk(env.DB, id, question, answer);
   return json({ ok: true, answer, html: chatHtml(lesson, [{ role: "user", text: question }, { role: "assistant", text: answer }]) });
 }
+// La extensión sube el audio del resumen (WAV) de una clase que ya está en la nube.
+async function uploadAudio(req, env, id) {
+  if (req.method !== "PUT") return json({ ok: false, error: "Método no permitido." }, 405);
+  if (Number(req.headers.get("Content-Length") || 0) > MAX_AUDIO_BYTES) return json({ ok: false, error: "El audio es demasiado grande." }, 413);
+  if (!(await getLesson(env.DB, id))) return json({ ok: false, error: "Esa clase no existe en la nube: súbela primero." }, 404);
+  const bytes = new Uint8Array(await req.arrayBuffer());
+  if (bytes.length > MAX_AUDIO_BYTES) return json({ ok: false, error: "El audio es demasiado grande." }, 413);
+  if (!isWav(bytes)) return json({ ok: false, error: "El audio debe ser un archivo WAV." }, 400);
+  await putAudio(env.DB, id, bytes);
+  return json({ ok: true, size: bytes.length });
+}
+
 const html = (body, status = 200, headers = {}) =>
   new Response(body, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", ...headers } });
 const json = (obj, status = 200) =>
@@ -51,10 +64,11 @@ async function api(req, env, url) {
     const row = await env.DB.prepare("SELECT COUNT(*) AS n FROM lessons").first();
     return json({ ok: true, lessons: row.n });
   }
-  const m = url.pathname.match(/^\/api\/lessons\/([^/]+?)(\/ask)?$/);
+  const m = url.pathname.match(/^\/api\/lessons\/([^/]+?)(\/ask|\/audio)?$/);
   if (!m || !validId(m[1])) return json({ ok: false, error: "No encontrado." }, 404);
   const id = m[1];
-  if (m[2]) return ask(req, env, id);
+  if (m[2] === "/ask") return ask(req, env, id);
+  if (m[2] === "/audio") return uploadAudio(req, env, id);
   if (req.method === "DELETE") { await deleteLesson(env.DB, id); return json({ ok: true }); }
   if (req.method !== "PUT") return json({ ok: false, error: "Método no permitido." }, 405);
   if (Number(req.headers.get("Content-Length") || 0) > MAX_BODY_BYTES) return json({ ok: false, error: "La clase es demasiado grande." }, 413);
@@ -91,8 +105,15 @@ export default {
     if (lesson && validId(lesson[1])) {
       const data = await getLesson(env.DB, lesson[1]);
       if (!data) return html("<p>Esa clase no existe. <a href='/'>Volver</a></p>", 404);
-      const [frames, asks] = await Promise.all([getFrameTimes(env.DB, lesson[1]), getAsks(env.DB, lesson[1])]);
-      return html(lessonPage(lesson[1], { ...data, chat: withAsks(data.chat, asks) }, frames));
+      const [frames, asks, audio] = await Promise.all([
+        getFrameTimes(env.DB, lesson[1]), getAsks(env.DB, lesson[1]), getAudioMeta(env.DB, lesson[1])]);
+      return html(lessonPage(lesson[1], { ...data, chat: withAsks(data.chat, asks) }, frames,
+        { audio, notesLang: env.NOTES_LANG || "español" }));
+    }
+    const audioPath = path.match(/^\/a\/([^/]+)$/);
+    if (audioPath && validId(audioPath[1])) {
+      const id = audioPath[1], download = url.searchParams.has("dl");
+      return serveAudio(req, env.DB, id, download ? await getLesson(env.DB, id) : null, download);
     }
     const frame = path.match(/^\/f\/([^/]+)\/(\d+)$/);
     if (frame && validId(frame[1])) {

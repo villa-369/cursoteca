@@ -172,6 +172,45 @@ try {
     await put({ lesson: merged });
   });
 
+  await step("audio del resumen: subirlo, oírlo por partes (Range) y descargarlo con su nombre", async () => {
+    // WAV de 2,5 MB: se guarda en 3 partes en D1.
+    const size = 2500000;
+    const wav = Buffer.alloc(size);
+    for (let i = 44; i < size; i++) wav[i] = i % 251;
+    wav.write("RIFF", 0); wav.write("WAVE", 8);
+    const upload = (id, body, headers = auth) => req(`/api/lessons/${id}/audio`, { method: "PUT", headers: { ...headers, "Content-Type": "audio/wav" }, body });
+    assert.equal((await upload("abc123", wav, {})).status, 401);
+    assert.equal((await upload("nohay1", wav)).status, 404, "la clase debe existir en la nube");
+    assert.equal((await upload("abc123", Buffer.from("no es un wav, es texto cualquiera de prueba con más de 44 bytes"))).status, 400);
+    assert.equal((await upload("abc123", wav)).status, 200);
+
+    const full = await req("/a/abc123", { headers: { Cookie: cookie } });
+    assert.equal(full.status, 200);
+    assert.equal(full.headers.get("content-type"), "audio/wav");
+    assert.equal(full.headers.get("accept-ranges"), "bytes");
+    assert.ok(Buffer.from(await full.arrayBuffer()).equals(wav), "el audio vuelve entero y sin cambios");
+
+    const part = await req("/a/abc123", { headers: { Cookie: cookie, Range: "bytes=999990-1000009" } });
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get("content-range"), `bytes 999990-1000009/${size}`);
+    assert.ok(Buffer.from(await part.arrayBuffer()).equals(wav.subarray(999990, 1000010)), "rango que cruza dos partes");
+    const tail = await req("/a/abc123", { headers: { Cookie: cookie, Range: "bytes=-10" } });
+    assert.ok(Buffer.from(await tail.arrayBuffer()).equals(wav.subarray(size - 10)));
+    assert.equal((await req("/a/abc123", { headers: { Cookie: cookie, Range: `bytes=${size}-` } })).status, 416);
+    assert.equal((await req("/a/abc123")).status, 303, "sin entrar no se oye");
+
+    const dl = await req("/a/abc123?dl=1", { headers: { Cookie: cookie, Range: "bytes=0-1" } });
+    assert.equal(dl.headers.get("content-disposition"), `attachment; filename="Precio sin regateo.wav"; filename*=UTF-8''Precio%20sin%20regateo.wav`);
+
+    const page = await (await req("/c/abc123", { headers: { Cookie: cookie } })).text();
+    assert.match(page, /id="speakBtn"/);
+    assert.match(page, /<audio controls preload="metadata" src="\/a\/abc123\?v=\d+">/);
+    assert.match(page, /href="\/a\/abc123\?v=\d+&amp;dl=1" download>⬇ Descargar audio/);
+    const speech = JSON.parse(page.match(/<script type="application\/json" id="speech">(.*?)<\/script>/s)[1]);
+    assert.equal(speech.lang, "es");
+    assert.equal(speech.chunks.join(" "), "Precio sin regateo. Cómo presentar el precio. Tema. punto clave. Tareas para ti. Practicar el anclaje. Capítulos. Precio.");
+  });
+
   await step("se ve bien en un celular (capturas en tests/e2e/screenshots/celular-*.png)", async () => {
     const shots = path.join(HERE, "..", "e2e", "screenshots");
     fs.mkdirSync(shots, { recursive: true });
@@ -186,6 +225,24 @@ try {
     await page.click('a[href="/c/abc123"]');
     await page.waitForSelector(".tldr");
     await page.screenshot({ path: path.join(shots, "celular-clase.png"), fullPage: true });
+    // «▶ Escuchar» con la voz del teléfono (simulada): lee los trozos del resumen y se puede pausar y detener.
+    await page.evaluate(() => {
+      window.__spoken = [];
+      Object.assign(window.speechSynthesis, {
+        getVoices: () => [], speak: (u) => window.__spoken.push(u.text), pause() {}, resume() {}, cancel() {},
+      });
+    });
+    await page.click("#speakBtn");
+    assert.match(await page.textContent("#speakBtn"), /Pausar/);
+    assert.match((await page.evaluate(() => window.__spoken)).join(" "), /^Precio sin regateo\./);
+    await page.click("#speakBtn");
+    assert.match(await page.textContent("#speakBtn"), /Seguir/);
+    await page.click("#speakStop");
+    assert.match(await page.textContent("#speakBtn"), /Escuchar/);
+    // El reproductor carga el audio con la cookie de la sesión (sin pedir otra vez la clave).
+    const audioRes = await page.request.get(BASE + (await page.getAttribute("audio", "src")), { headers: { Range: "bytes=0-3" } });
+    assert.equal(audioRes.status(), 206);
+    assert.equal((await audioRes.body()).toString(), "RIFF");
     await page.click('[data-tab="transcripcion"]');
     assert.equal(await page.isVisible("#resumen"), false);
     await page.fill("#tq", "precio");
@@ -205,6 +262,7 @@ try {
     assert.equal((await req("/api/lessons/abc123", { method: "DELETE", headers: auth })).status, 200);
     assert.equal((await req("/c/abc123", { headers: { Cookie: cookie } })).status, 404);
     assert.equal((await req("/f/abc123/0", { headers: { Cookie: cookie } })).status, 404);
+    assert.equal((await req("/a/abc123", { headers: { Cookie: cookie } })).status, 404, "el audio se borra con la clase");
     assert.match(await (await req("/", { headers: { Cookie: cookie } })).text(), /Todavía no hay clases/);
     const out = await req("/salir", { headers: { Cookie: cookie } });
     assert.match(out.headers.get("set-cookie"), /Max-Age=0/);

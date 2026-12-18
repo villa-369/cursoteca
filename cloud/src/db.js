@@ -36,6 +36,8 @@ export const deleteLesson = (db, id) => db.batch([
   db.prepare("DELETE FROM lessons WHERE id = ?1").bind(id),
   db.prepare("DELETE FROM frames WHERE id = ?1").bind(id),
   db.prepare("DELETE FROM asks WHERE id = ?1").bind(id),
+  db.prepare("DELETE FROM audio WHERE id = ?1").bind(id),
+  db.prepare("DELETE FROM audio_parts WHERE id = ?1").bind(id),
 ]);
 
 export async function getAsks(db, id) {
