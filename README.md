@@ -34,7 +34,7 @@ quedan en tu navegador.
 
 1. Descarga la última versión desde **[Releases](https://github.com/villa-369/cursoteca/releases/latest)**:
    el archivo `cursoteca-X.Y.Z.zip`, por ejemplo
-   [cursoteca-1.4.0.zip](https://github.com/villa-369/cursoteca/releases/download/v1.4.0/cursoteca-1.4.0.zip).
+   [cursoteca-1.4.1.zip](https://github.com/villa-369/cursoteca/releases/download/v1.4.1/cursoteca-1.4.1.zip).
    Descomprímelo en un lugar fijo de tu computadora: si mueves o borras la carpeta, Chrome deja de encontrar
    la extensión y tus apuntes.
 2. En Chrome (o Edge / Brave), abre `chrome://extensions`.
